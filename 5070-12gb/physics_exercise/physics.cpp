@@ -22,12 +22,12 @@
 //   physics.exe bench [N] [steps]      no window: GPU-timestamped rates of both sides, the GEMM kernels alone, and how closely the two tanks agree
 //   physics.exe shot <file.bmp> [N] [frames]   run the window's loop without a window and save the last frame
 //
-// keys: Space pause, R restart, Esc quit.       build: build_physics.cmd       N: a multiple of 128 (512 .. 4096)
+// keys: Space pause, R restart, Esc quit.       build: ..\..\run.cmd build       N: a multiple of 128 (512 .. 4096)
 #define NOMINMAX
 #define VK_NO_PROTOTYPES
 #include "vulkan_core.h"
 #define main tc_gemm_main
-#include "../tc_gemm.cpp"          // the device: the extensions and features that switch the tensor-core path on, verbatim
+#include "tc_gemm.cpp"          // the device: the extensions and features that switch the tensor-core path on, verbatim
 #undef main
 
 static PFN_vkCreateQueryPool vkCreateQueryPool_; static PFN_vkCmdWriteTimestamp vkCmdWriteTimestamp_; static PFN_vkGetQueryPoolResults vkGetQueryPoolResults_;

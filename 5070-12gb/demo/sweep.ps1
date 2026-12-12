@@ -4,9 +4,9 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path); Se
 $py = "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe"
 $kinds = & $py demo\sweep.py | Where-Object { $_ -match $Filter }
 $res = foreach ($k in $kinds) {
-    $c = & .\build\tc_gemm.exe check $k 768 768 1024 | Select-String 'PASS|FAIL'
+    $c = & .\..\build\5070-12gb\tc_gemm.exe check $k 768 768 1024 | Select-String 'PASS|FAIL'
     if ("$c" -notmatch 'PASS') { [pscustomobject]@{ kind = $k; med = 0; best = 0; note = 'CHECK FAILED' }; continue }
-    $r = & .\build\tc_gemm.exe rate $k ($Size -split ' ') $Reps | Select-String 'best [\d.]+ ms = ([\d.]+) TFLOP/s, median [\d.]+ ms = ([\d.]+)'
+    $r = & .\..\build\5070-12gb\tc_gemm.exe rate $k ($Size -split ' ') $Reps | Select-String 'best [\d.]+ ms = ([\d.]+) TFLOP/s, median [\d.]+ ms = ([\d.]+)'
     $m = $r.Matches[0]; [pscustomobject]@{ kind = $k; med = [double]$m.Groups[2].Value; best = [double]$m.Groups[1].Value; note = 'ok' }
     Write-Host ("{0,-28} {1,7:N1} {2,7:N1}" -f $k, [double]$m.Groups[2].Value, [double]$m.Groups[1].Value)
 }

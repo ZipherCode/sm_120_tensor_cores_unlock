@@ -10,7 +10,7 @@ matrix with row stride 0), stored by OpCooperativeMatrixStoreTensorNV.  Bindings
 Needs the device feature VkPhysicalDeviceCooperativeMatrix2FeaturesNV (workgroup scope, flexible dimensions, tensor addressing).
 """
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.pycache_prefix = os.path.join(HERE, "..", "build", "pycache"); sys.path.insert(0, os.path.join(HERE, "..", "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from gen_spirv import E
 
 def build_cm2(BM, BN, BK, fold=1, kn=False, fmt="fp8", unroll=1):
@@ -80,7 +80,7 @@ def build_cm2(BM, BN, BK, fold=1, kn=False, fmt="fp8", unroll=1):
 def name_of(BM, BN, BK, fold=1, kn=False, fmt="fp8", unroll=1): return "%sc2a%s%s_w%dx%dx%d%s" % (fmt, "kn" if kn else "", "u%d" % unroll if unroll > 1 else "", BM, BN, BK, "" if fold == 1 else "f%d" % fold)
 
 if __name__ == "__main__":
-    out = os.path.join(HERE, "..", "build", "bin"); os.makedirs(out, exist_ok=True)
+    out = os.path.join(ROOT, "build", "5070-12gb", "bin"); os.makedirs(out, exist_ok=True)
     cfgs = [tuple(map(int, a.split("x"))) for a in sys.argv[1:]] or [(128, 128, 128)]
     for c in cfgs:
         BM, BN, BK = c[:3]; fold = c[3] if len(c) > 3 else 1; kn = len(c) > 4 and c[4] == 1; fmt = "f16" if len(c) > 5 and c[5] == 16 else "fp8"; un = c[6] if len(c) > 6 else 1

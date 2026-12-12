@@ -1,19 +1,9 @@
 # The tensor-core path, standalone (2026-12-10)
 
-## Building
-
-Every build output goes under `build\` at the repository root; nothing is written next to the sources. Git ignores `build\`, and deleting it
-gives a clean build. From PowerShell, type the scripts with `.\` in front (`.\build.cmd`).
-
-```
-build.cmd                          MSVC builds build\vkprobe.exe and build\tc_gemm.exe (edit the vcvars64 path at the top if yours differs)
-run.cmd                            python make_modules.py writes build\bin\*.spv and build\dis\*.txt, then vkprobe, then check and rate each kernel
-proof.cmd, live.cmd                build\demo\proof.exe (demo\build_proof.cmd); proof.cmd's log is build\demo\proof_log.txt
-physics_exercise\run_physics.cmd   build\physics_exercise\: physics.exe, its modules in bin\ and dis\, physics_log.txt
-```
-
-Each program finds its modules relative to its own executable: `build\tc_gemm.exe` reads `build\bin\`, and `build\demo\proof.exe` and
-`build\physics_exercise\physics.exe` read `..\bin\`, which is `build\bin\`.
+> Build and run with the repository's root `run.cmd` (it detects the card and builds this folder with CMake; see the root README). Outputs are in
+> `build\5070-12gb\`: `tc_gemm.exe`, `vkprobe.exe`, `bin\*.spv`, `dis\*.txt`, `demo\` (`proof.cmd`, `live.cmd`) and `physics_exercise\`.
+> The sources `tc_gemm.cpp`, `vkprobe.cpp`, `spirv\spv.py`, the emitters and `third_party\` are at the root, shared with `5060-16gb\`.
+> Mentions below of `build.cmd`, `bin\` and `dis\` describe the original single-folder layout.
 
 This folder is the smallest thing that switches on the RTX 5060 Ti's (sm_120) tensor cores for a matrix product, in fp8 and in fp16, and proves they ran.
 It is self-contained: build it, run it, read the numbers. Nothing in it needs the GPU operating system (the ring, jobs, windows, workers)

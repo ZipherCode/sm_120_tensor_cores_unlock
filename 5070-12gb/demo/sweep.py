@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""sweep.py -- emit the tile variants gen_tc_wide.build_gemm can make into build\\bin\\ and list their kind names (one a line) for tc_gemm.exe."""
+"""sweep.py -- emit the tile variants gen_tc_wide.build_gemm can make into build\\5070-12gb\\bin\\ and list their kind names (one a line) for tc_gemm.exe."""
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.pycache_prefix = os.path.join(HERE, "..", "build", "pycache"); sys.path.insert(0, os.path.join(HERE, "..", "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from gen_tc_wide import build_gemm, name_of
-out = os.path.join(HERE, "..", "build", "bin"); os.makedirs(out, exist_ok=True)
+out = os.path.join(ROOT, "build", "5070-12gb", "bin"); os.makedirs(out, exist_ok=True)
 V = []
 for fmt, BK in (("fp8", 128), ("fp8", 64), ("f16", 64), ("f16", 32)):
     for (BM, BN, WM, WN) in ((128, 64, 4, 2), (64, 128, 2, 4), (128, 128, 4, 2), (128, 128, 2, 4), (256, 64, 4, 2), (256, 64, 8, 1), (64, 256, 1, 8),

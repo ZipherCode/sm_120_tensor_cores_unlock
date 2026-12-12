@@ -20,7 +20,7 @@
 static VkResult cm2_create_device(VkPhysicalDevice, const VkDeviceCreateInfo*, const VkAllocationCallbacks*, VkDevice*);
 #define vkCreateDevice(...) cm2_create_device(__VA_ARGS__)
 #define main tc_gemm_main
-#include "../tc_gemm.cpp"
+#include "tc_gemm.cpp"
 #undef main
 #undef vkCreateDevice
 static bool have_cm2 = false;

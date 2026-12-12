@@ -10,7 +10,7 @@ Modules: tc_peak_<fmt>_<acc>.spv for fmt in fp8 (16x16x32 e4m3) / f16 (16x16x16)
 FLOP per dispatch = groups * 8 subgroups * iters * NACC * 2 * 16 * 16 * KT.
 """
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.pycache_prefix = os.path.join(HERE, "..", "build", "pycache"); sys.path.insert(0, os.path.join(HERE, "..", "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from gen_spirv import E
 
 NACC = 8
@@ -50,7 +50,7 @@ def build_peak(fmt, acc):
     e.finish(); return e.m
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "bin"); os.makedirs(out, exist_ok=True)
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "build", "5070-12gb", "bin"); os.makedirs(out, exist_ok=True)
     for fmt in ("fp8", "f16"):
         for acc in ("f16", "f32"):
             p = os.path.join(out, "tc_peak_%s_%s.spv" % (fmt, acc)); n = build_peak(fmt, acc).write(p); print("tc_peak_%s_%s: %d words -> %s" % (fmt, acc, n, p))

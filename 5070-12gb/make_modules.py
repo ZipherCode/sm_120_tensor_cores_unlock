@@ -17,14 +17,15 @@ r"""make_modules.py -- THE TENSOR-CORE PATH, STANDALONE (2026-12-10): writes the
 """
 import os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.pycache_prefix = os.path.join(HERE, "build", "pycache")   # keep __pycache__ out of the source tree
-sys.path.insert(0, os.path.join(HERE, "spirv"))
+sys.pycache_prefix = os.path.join(HERE, "..", "build", "pycache")   # keep __pycache__ out of the source tree
+sys.path.insert(0, os.path.join(HERE, "..", "spirv"))   # the emitters are shared by both cards
+OUT = os.path.join(HERE, "..", "build", os.path.basename(HERE))   # build\<this folder>\ at the repository root
 os.environ.pop("GEN_SPIRV_EW_COST", None); os.environ.pop("VKW_WIN_GB", None)   # the plain modules: no cost hooks, the 2 GB window arithmetic unused (no windows)
 from spv import disassemble
 import gen_spirv, gen_tc16, gen_tc_wide
 
 def main():
-    out = os.path.join(HERE, "build", "bin"); dis = os.path.join(HERE, "build", "dis"); os.makedirs(out, exist_ok=True); os.makedirs(dis, exist_ok=True)
+    out = os.path.join(OUT, "bin"); dis = os.path.join(OUT, "dis"); os.makedirs(out, exist_ok=True); os.makedirs(dis, exist_ok=True)
     for name, fn in (("tc_pack", gen_spirv.build_pack), ("tc_gemm_fp8", gen_spirv.build_gemm), ("tc_gemm_f16", gen_tc16.build_gemm_f16), ("tc_gemm_f16_fast", gen_tc16.build_gemm_f16_fast), ("tc_gemm_f16_plain", gen_tc16.build_gemm_f16_plain),
                      ("tc_gemm_fp8_w128x64x128e", lambda: gen_tc_wide.build_gemm("fp8", 128, 64, 128, 4, 2, epi="staged")),
                      ("tc_gemm_f16_w128x64x64e", lambda: gen_tc_wide.build_gemm("f16", 128, 64, 64, 4, 2, epi="staged"))):   # the seven modules

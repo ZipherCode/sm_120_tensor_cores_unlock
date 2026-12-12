@@ -1,10 +1,10 @@
-# run_proof.ps1 -- the whole demonstration in one command; everything it prints is also written to build\demo\proof_log.txt.
+# run_proof.ps1 -- the whole demonstration in one command; everything it prints is also written to build\5070-12gb\demo\proof_log.txt.
 #   powershell -ExecutionPolicy Bypass -File demo\run_proof.ps1
-# Needs: build.cmd and make_modules.py already run (build\bin\*.spv), the VS 2022 Build Tools (for build_proof.cmd), nvidia-smi (ships with the driver).
+# Needs: the VS 2022 Build Tools with CMake (the root run.cmd build is called here), nvidia-smi (ships with the driver).
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $here
-$out = Join-Path $here '..\build\demo'; New-Item -ItemType Directory -Force $out | Out-Null
+$out = Join-Path $here '..\..\build\5070-12gb\demo'; New-Item -ItemType Directory -Force $out | Out-Null
 $proof = Join-Path $out 'proof.exe'
 $log = Join-Path $out 'proof_log.txt'
 Start-Transcript -Path $log -Force | Out-Null
@@ -12,7 +12,7 @@ $fails = 0
 function Run($exe, $args_) { & $exe @args_; if ($LASTEXITCODE -ne 0) { $script:fails++ } }
 
 "=== build ==="
-cmd /c .\build_proof.cmd; if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+cmd /c (Join-Path $here '..\..\run.cmd') build; if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
 "`n=== the card, as the driver reports it ==="
 nvidia-smi --query-gpu=name,driver_version,clocks.max.sm,power.limit,memory.total --format=csv
@@ -37,9 +37,9 @@ $clk = ($rows | Measure-Object clk -Average -Maximum); $pwr = ($rows | Measure-O
 "[nvidia-smi] {0} samples at >=90% utilization: SM clock avg {1:N0} MHz (max {2:N0}), power avg {3:N0} W (max {4:N0}), temperature max {5:N0} C" -f $rows.Count, $clk.Average, $clk.Maximum, $pwr.Average, $pwr.Maximum, $tmp.Maximum
 $rate = [double](($sus | Select-String 'GPU busy [\d.]+ s -> ([\d.]+) TFLOP/s').Matches[0].Groups[1].Value)
 
-"`n=== the path: what arithmetic is in the module (from our own disassembly, build\dis\*.txt) ==="
+"`n=== the path: what arithmetic is in the module (from our own disassembly, build\5070-12gb\dis\*.txt) ==="
 foreach ($m in @(@{ k = 'tc_gemm_fp8_w128x64x128e'; bk = 128; shape = '16x16x32 fp8-e4m3' }, @{ k = 'tc_gemm_f16_w128x64x64e'; bk = 64; shape = '16x16x16 f16' })) {
-    $t = Get-Content (Join-Path $here "..\build\dis\$($m.k).txt")
+    $t = Get-Content (Join-Path $here "..\..\build\5070-12gb\dis\$($m.k).txt")
     $cm = ($t | Select-String '%\d+ = OpTypeCooperativeMatrixKHR' | ForEach-Object { $_.Matches[0].Value -replace '\s*=.*$', '' })
     $count = @{}; foreach ($l in $t) { if ($l -match '=\s+(OpCooperativeMatrixMulAddKHR|OpFAdd|OpFMul|OpFSub|OpFDiv|OpFma|OpDot|OpExtInst)\s+(%\d+)') { $key = $matches[1] + $(if ($cm -contains $matches[2]) { ' (on a cooperative matrix)' } else { ' (scalar/vector)' }); $count[$key] = 1 + [int]$count[$key] } }
     "  $($m.k): " + (($count.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) x $($_.Name)" }) -join ', ')

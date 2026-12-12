@@ -15,7 +15,7 @@ back, U^ = D U D^T and U = D^T U^ D, which is EIGHT dense N x N x N matrix produ
       ph_gemm_f16_h.spv       gen_tc_wide.build_gemm("f16", 128, 64, 64, 4, 2, epi="staged") (the folder's fastest fp16 kernel: 16 x 16 x 16
                               OpCooperativeMatrixMulAddKHR, f16 slab accumulators folded into f32) with ONE change: the epilogue stores f16, so the
                               product can be the next product's operand without a conversion pass.  No bias.
-      ..\build\bin\tc_gemm_f16_w128x64x64e.spv   the shipped kernel itself, unchanged, for the second product of each transform (f32 out)
+      ..\bin\tc_gemm_f16_w128x64x64e.spv   the shipped kernel itself, unchanged, for the second product of each transform (f32 out)
       ph_modal_f16.spv / ph_phys_f16.spv   the same two element-wise stages, storing f16 for the next product
 
 Interfaces (the runner's 6 storage bindings + 32 bytes of push constants):
@@ -25,7 +25,7 @@ Interfaces (the runner's 6 storage bindings + 32 bytes of push constants):
          Push constants: u32 N, u32 flags, f32 src, f32 drop_x, f32 drop_y, f32 drop_amp, f32 drop_inv_r2, u32 src_quad.
 """
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from spv import Module, G, disassemble
 from gen_spirv import E
 
@@ -259,7 +259,7 @@ MODULES = (("ph_sgemm_f32", build_sgemm), ("ph_gemm_f16_h", build_gemm_f16_h), (
            ("ph_phys_f32", lambda: build_phys(False)), ("ph_phys_f16", lambda: build_phys(True)))
 
 if __name__ == "__main__":
-    out = os.path.join(ROOT, "build", "physics_exercise", "bin"); dis = os.path.join(ROOT, "build", "physics_exercise", "dis"); os.makedirs(out, exist_ok=True); os.makedirs(dis, exist_ok=True)
+    out = os.path.join(ROOT, "build", "5070-12gb", "physics_exercise", "bin"); dis = os.path.join(ROOT, "build", "5070-12gb", "physics_exercise", "dis"); os.makedirs(out, exist_ok=True); os.makedirs(dis, exist_ok=True)
     for name, fn in MODULES:
         p = os.path.join(out, name + ".spv"); n = fn().write(p); text = disassemble(open(p, "rb").read(), os.path.join(dis, name + ".txt"))
         caps = [l.split()[-1] for l in text.splitlines() if "OpCapability" in l]

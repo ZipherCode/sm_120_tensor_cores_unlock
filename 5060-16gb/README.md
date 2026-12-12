@@ -1,5 +1,9 @@
 # The tensor-core path, standalone (2026-12-10)
 
+> Build and run with the repository's root `run.cmd` (it detects the card and builds this folder with CMake; see the root README). Outputs are in
+> `build\5060-16gb\`. `tc_gemm.cpp`, `vkprobe.cpp`, `spirv\spv.py`, the emitters and `third_party\` are at the root, shared with `5070-12gb\`.
+> Mentions below of `build.cmd`, `bin\` and `dis\` describe the original single-folder layout.
+
 This folder is the smallest thing that switches on the RTX 5060 Ti's (sm_120) tensor cores for a matrix product, in fp8 and in fp16, and proves they ran.
 It is self-contained: build it, run it, read the numbers. Nothing in it needs the GPU operating system (the ring, jobs, windows, workers)
 or the program compiler (the front end, the thread-form sections, the sm_120 machine-code back end). Those stay where they are.

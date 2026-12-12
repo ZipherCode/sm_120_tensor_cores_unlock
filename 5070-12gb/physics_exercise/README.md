@@ -7,7 +7,7 @@ each tank gets is the speed-up, and you can watch it: the ratio of the two step 
 ![the window after 45 frames](screenshot.png)
 
 ```
-run_physics.cmd          builds everything, prints the numbers (..\build\physics_exercise\physics_log.txt), opens the window
+run_physics.cmd          builds everything, prints the numbers (`build\5070-12gb\physics_exercise\physics_log.txt`), opens the window
 run_physics.cmd bench    the numbers only
 physics.exe [N]                          the window (N = 2048 by default; a multiple of 128, 512 .. 4096)
 physics.exe bench [N] [steps]            the numbers
@@ -47,7 +47,7 @@ no transpose is ever stored.
 
 | | STOCK | UNLOCKED |
 |---|---|---|
-| the product | `ph_sgemm_f32.spv`: tiled FP32 SGEMM, FMA on the shader cores | `ph_gemm_f16_h.spv` then the shipped `..\build\bin\tc_gemm_f16_w128x64x64e.spv`: `OpCooperativeMatrixMulAddKHR` 16 x 16 x 16, fp16 |
+| the product | `ph_sgemm_f32.spv`: tiled FP32 SGEMM, FMA on the shader cores | `ph_gemm_f16_h.spv` then the shipped `build\5070-12gb\bin\tc_gemm_f16_w128x64x64e.spv`: `OpCooperativeMatrixMulAddKHR` 16 x 16 x 16, fp16 |
 | capabilities the modules declare | `Shader`, `VulkanMemoryModel` | + `CooperativeMatrixKHR`, `Float16`, `GroupNonUniform`, `StorageBuffer16BitAccess` |
 | operands | f32 | f16 (f16 slab accumulators folded into f32, as in the shipped kernel) |
 | the element-wise stages | `ph_modal_f32`, `ph_phys_f32` | `ph_modal_f16`, `ph_phys_f16` (the same code, storing f16) |
@@ -78,6 +78,6 @@ through every product. `bench` fails if it passes 10 %, if either field is not f
 
 | file | what it is |
 |---|---|
-| `gen_physics.py` | the six modules, written with the folder's emitter (`..\spirv\gen_spirv.py`); `..\build\physics_exercise\bin\*.spv`, our disassembly in `..\build\physics_exercise\dis\*.txt` |
+| `gen_physics.py` | the six modules, written with the folder's emitter (`..\spirv\gen_spirv.py`); `build\5070-12gb\physics_exercise\bin\*.spv`, our disassembly in `...\dis\*.txt` |
 | `physics.cpp` | the tank, the two pipelines, the bench, the window (Win32 + GDI; the picture is read back at N/4 x N/4). Includes `..\tc_gemm.cpp` for the device, verbatim |
 | `build_physics.cmd`, `run_physics.cmd` | the build and the road |
