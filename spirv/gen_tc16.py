@@ -150,7 +150,7 @@ def build_gemm_f16_plain():
     h.epilogue(e); e.finish(); return e.m
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "bin")
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "bin")
     os.makedirs(out, exist_ok=True)
     for name, fn in (("tc_gemm_f16", build_gemm_f16), ("tc_gemm_f16_fast", build_gemm_f16_fast), ("tc_gemm_f16_plain", build_gemm_f16_plain)):
         p = os.path.join(out, name + ".spv"); n = fn().write(p); print("%s: %d words -> %s" % (name, n, p))

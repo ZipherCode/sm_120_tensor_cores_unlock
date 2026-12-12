@@ -438,13 +438,13 @@ def emit_gemm_tile(e, G):
     if ew_live_ is not None: e.branch(mep_); e.start_block(mep_)   # STEP 22j: the epilogue's merge
 
 def main():
-    out = os.path.join(HERE, "bin_ours"); dis = os.path.join(HERE, "dis_ours"); os.makedirs(out, exist_ok=True); os.makedirs(dis, exist_ok=True)
+    out = os.path.join(HERE, "..", "build", "bin_ours"); dis = os.path.join(HERE, "..", "build", "dis_ours"); os.makedirs(out, exist_ok=True); os.makedirs(dis, exist_ok=True)
     for name, fn in (("coder_pack", build_pack), ("coder_gemm_fast4", build_gemm), ("coder_pack_s", lambda: build_pack(True)), ("coder_gemm_fast4s", lambda: build_gemm(True))):
         if EWC_GS and not name.startswith("coder_gemm"): continue   # STEP 22k: the cost form writes the two GEMM kernels alone, as <name>_ewc
         name = name + ("_ewc" if EWC_GS else "")
         m = fn(); p = os.path.join(out, name + ".spv"); n = m.write(p)
         disassemble(open(p, "rb").read(), os.path.join(dis, name + ".txt"))
-        print(f"{name}: {n} words -> {p}; disassembly in dis_ours\\{name}.txt")
+        print(f"{name}: {n} words -> {p}; disassembly in build\\dis_ours\\{name}.txt")
     print("our SPIR-V emitted; gate it with vkrun (SHADERS=bin_ours)")
 
 if __name__ == "__main__":

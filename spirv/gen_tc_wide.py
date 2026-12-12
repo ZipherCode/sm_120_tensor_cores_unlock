@@ -156,6 +156,6 @@ def build_gemm(fmt, BM, BN, BK, WM, WN, dbuf=False, epi="store"):
 def name_of(fmt, BM, BN, BK, dbuf=False, epi="store"): return "tc_gemm_%s_w%dx%dx%d%s%s" % (fmt, BM, BN, BK, "d" if dbuf else "", "e" if epi == "staged" else "")
 
 if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "bin"); os.makedirs(out, exist_ok=True)
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "bin"); os.makedirs(out, exist_ok=True)
     for (fmt, BM, BN, BK, WM, WN) in (("fp8", 256, 128, 64, 4, 2), ("f16", 256, 128, 32, 4, 2)):
         p = os.path.join(out, name_of(fmt, BM, BN, BK) + ".spv"); n = build_gemm(fmt, BM, BN, BK, WM, WN).write(p); print("%s: %d words -> %s" % (name_of(fmt, BM, BN, BK), n, p))

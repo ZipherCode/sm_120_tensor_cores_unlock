@@ -1,5 +1,20 @@
 # The tensor-core path, standalone (2026-12-10)
 
+## Building
+
+Every build output goes under `build\` at the repository root; nothing is written next to the sources. Git ignores `build\`, and deleting it
+gives a clean build. From PowerShell, type the scripts with `.\` in front (`.\build.cmd`).
+
+```
+build.cmd                          MSVC builds build\vkprobe.exe and build\tc_gemm.exe (edit the vcvars64 path at the top if yours differs)
+run.cmd                            python make_modules.py writes build\bin\*.spv and build\dis\*.txt, then vkprobe, then check and rate each kernel
+proof.cmd, live.cmd                build\demo\proof.exe (demo\build_proof.cmd); proof.cmd's log is build\demo\proof_log.txt
+physics_exercise\run_physics.cmd   build\physics_exercise\: physics.exe, its modules in bin\ and dis\, physics_log.txt
+```
+
+Each program finds its modules relative to its own executable: `build\tc_gemm.exe` reads `build\bin\`, and `build\demo\proof.exe` and
+`build\physics_exercise\physics.exe` read `..\bin\`, which is `build\bin\`.
+
 This folder is the smallest thing that switches on the RTX 5060 Ti's (sm_120) tensor cores for a matrix product, in fp8 and in fp16, and proves they ran.
 It is self-contained: build it, run it, read the numbers. Nothing in it needs the GPU operating system (the ring, jobs, windows, workers)
 or the program compiler (the front end, the thread-form sections, the sm_120 machine-code back end). Those stay where they are.
@@ -17,8 +32,8 @@ What it needs on the machine:
 ## The road, in order
 
 ```
-build.cmd            cl.exe builds vkprobe.exe and tc_gemm.exe (edit the vcvars64 path at the top if yours differs)
-run.cmd              1. python make_modules.py                our emitters write the seven modules into bin\ (+ dis\*.txt, our own disassembly):
+build.cmd            cl.exe builds build\vkprobe.exe and build\tc_gemm.exe (edit the vcvars64 path at the top if yours differs)
+run.cmd              1. python make_modules.py                our emitters write the seven modules into build\bin\ (+ build\dis\*.txt, our own disassembly):
                                                               tc_pack, tc_gemm_fp8, tc_gemm_f16, tc_gemm_f16_fast, tc_gemm_f16_plain,
                                                               tc_gemm_fp8_w128x64x128e, tc_gemm_f16_w128x64x64e
                      2. vkprobe.exe                           the card's cooperative-matrix table (enumeration only; nothing runs on the card)
@@ -51,11 +66,11 @@ multiply-add must be accumulated in f32.
 | `spirv/gen_spirv.py` | our emitter: `build_pack()` (f32 -> fp8 e4m3) and `build_gemm()` (the fp8 cooperative-matrix GEMM). This is the whole tensor-core kernel, written as SPIR-V by hand through `spv.py` | `vulkan/spirv/gen_spirv.py`, verbatim |
 | `spirv/gen_tc16.py` | our fp16 GEMMs on the same builder: `build_gemm_f16_fast()` (staged, f16 slab accumulators folded into f32: the fastest), `build_gemm_f16()` (staged, every MulAdd into f32) and `build_gemm_f16_plain()` (unstaged, the one to read first); 16 x 16 x 16 f16 tiles | new |
 | `spirv/gen_tc_wide.py` | our tile-sweep emitter on the same builder: `build_gemm(fmt, BM, BN, BK, WM, WN, dbuf, epi)` emits the staged kernel for any tile (fp8 or f16; f16 slab accumulators folded into f32; register prefetch or two shared slabs; the direct or the staged coalesced epilogue). The two shipped narrow-tile kernels are `build_gemm("fp8", 128, 64, 128, 4, 2, epi="staged")` and `build_gemm("f16", 128, 64, 64, 4, 2, epi="staged")`; every other tile it emits was measured and lost (the table under "Where the rate goes") | new |
-| `make_modules.py` | calls the seven builders, writes `bin\*.spv`, disassembles into `dis\*.txt`, counts the cooperative-matrix instructions | new |
+| `make_modules.py` | calls the seven builders, writes `build\bin\*.spv`, disassembles into `build\dis\*.txt`, counts the cooperative-matrix instructions | new |
 | `vkprobe.cpp` | prints the device's cooperative-matrix table, the fp8 features, the queue families. Enumeration only | `vulkan/vkprobe.cpp`, verbatim but for the loader block (`#ifdef _WIN32` / `dlopen`) |
 | `tc_gemm.cpp` | the runner: creates the device with the tensor-core features switched on, uploads, dispatches pack then GEMM, checks against the host, times the rate; `stats` prints the driver's statistics of a compiled module | new, modeled on `vulkan/vkrun.cpp`; the platform block (`#ifdef _WIN32`) for the loader, the clock and the executable's folder |
 | `build.cmd`, `run.cmd` | the build and the road | new |
-| `bin/`, `dis/` | written by `make_modules.py` when you run it: the seven modules and their disassembly. Not shipped; the folder is source only, `build.cmd` makes the executables | |
+| `build/` | written by `build.cmd` (the executables) and `make_modules.py` (the seven modules in `build\bin`, their disassembly in `build\dis`). Not shipped: git ignores it, the folder is source only | |
 | `third_party/Vulkan-Headers` | the Khronos Vulkan headers (`vulkan_core.h`, `vk_platform.h`, `vk_video/*`), with their LICENSE.md (Apache-2.0 OR MIT) and the full texts of both licenses in `LICENSES/` | the Khronos Group |
 | `third_party/SPIRV-Headers` | the SPIR-V grammar `spirv.core.grammar.json` that `spv.py` reads, with its LICENSE (the Khronos MIT-style license) | the Khronos Group |
 
