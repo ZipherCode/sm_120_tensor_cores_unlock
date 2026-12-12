@@ -1,6 +1,6 @@
 # run_proof.ps1 -- the whole demonstration in one command; everything it prints is also written to build\5070-12gb\demo\proof_log.txt.
 #   powershell -ExecutionPolicy Bypass -File demo\run_proof.ps1
-# Needs: the VS 2022 Build Tools with CMake (the root run.cmd build is called here), nvidia-smi (ships with the driver).
+# Needs: the VS 2022 Build Tools with CMake (built beforehand by the root proof.cmd), nvidia-smi (ships with the driver).
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $here
@@ -12,8 +12,6 @@ $fails = 0
 function Run($exe, $args_) { & $exe @args_; if ($LASTEXITCODE -ne 0) { $script:fails++ } }
 try {
 
-"=== build ==="
-cmd /c (Join-Path $here '..\..\run.cmd') build; if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 
 "`n=== the card, as the driver reports it ==="
 nvidia-smi --query-gpu=name,driver_version,clocks.max.sm,power.limit,memory.total --format=csv

@@ -10,7 +10,7 @@ matrix with row stride 0), stored by OpCooperativeMatrixStoreTensorNV.  Bindings
 Needs the device feature VkPhysicalDeviceCooperativeMatrix2FeaturesNV (workgroup scope, flexible dimensions, tensor addressing).
 """
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, "..", "..")); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from gen_spirv import E
 
 def build_cm2(BM, BN, BK, fold=1, kn=False, fmt="fp8", unroll=1):

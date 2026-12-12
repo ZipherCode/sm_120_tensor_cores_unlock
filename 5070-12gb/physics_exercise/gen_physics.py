@@ -25,7 +25,7 @@ Interfaces (the runner's 6 storage bindings + 32 bytes of push constants):
          Push constants: u32 N, u32 flags, f32 src, f32 drop_x, f32 drop_y, f32 drop_amp, f32 drop_inv_r2, u32 src_quad.
 """
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, "..", "..")); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from spv import Module, G, disassemble
 from gen_spirv import E
 

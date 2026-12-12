@@ -118,8 +118,8 @@ See [5070-12gb/README.md](5070-12gb/README.md).
 
 - `5070-12gb\proof.cmd`: verification demo. Checks every output at the timed size, poisons the output before each launch, deliberately sabotages the product to show the checker
   notices, samples `nvidia-smi` during a sustained load, and compares the rate with what the shader cores could reach.
-- `5070-12gb\live.cmd [kernel] [seconds] [refresh_ms]`: a live `nvidia-smi` dashboard while a kernel runs (defaults: `fp8_w128x64x128e`, 20 s, 500 ms).
-- `5070-12gb\physics_exercise\run_physics.cmd`: one wave simulation, side by side on the shader cores and on the tensor cores. [Details](5070-12gb/physics_exercise/README.md).
+- `live.cmd [kernel] [seconds] [refresh_ms]` (root dispatcher, runs the detected card's folder; fails on a 5060): a live `nvidia-smi` dashboard while a kernel runs (defaults: `fp8_w128x64x128e`, 20 s, 500 ms).
+- `physics.cmd [bench]`: one wave simulation, side by side on the shader cores and on the tensor cores. [Details](5070-12gb/physics_exercise/README.md).
 
 ![the physics exercise window](5070-12gb/physics_exercise/screenshot.png)
 

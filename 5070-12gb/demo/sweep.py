@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sweep.py -- emit the tile variants gen_tc_wide.build_gemm can make into build\\5070-12gb\\bin\\ and list their kind names (one a line) for tc_gemm.exe."""
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, "..", "..")); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from gen_tc_wide import build_gemm, name_of
 out = os.path.join(ROOT, "build", "5070-12gb", "bin"); os.makedirs(out, exist_ok=True)
 V = []

@@ -3,7 +3,7 @@
 # What it does: samples nvidia-smi every -RefreshMs while the card is idle, then while build\5070-12gb\demo\proof.exe runs back-to-back GEMM launches
 # for -Seconds (proof.exe sustain), then while it cools down; it redraws a dashboard in place each sample: utilization, SM clock,
 # power, temperature, memory, and the GPU process row nvidia-smi shows for proof.exe. Ctrl+C stops it (proof.exe is stopped too).
-# Needs: build\5070-12gb\ (the root run.cmd build, called here if proof.exe is missing).
+# Needs: build\5070-12gb\ (built beforehand by the root live.cmd).
 param(
     [string]$Kernel = 'fp8_w128x64x128e',   # any kernel proof.exe knows: fp8_w128x64x128e, f16_w128x64x64e, fp8, f16, ...
     [double]$Seconds = 20,                  # how long the load runs
@@ -15,7 +15,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $here
 if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { throw 'nvidia-smi not found (it ships with the NVIDIA driver)' }
 $proof = Join-Path $here '..\..\build\5070-12gb\demo\proof.exe'
-if (-not (Test-Path $proof)) { cmd /c (Join-Path $here '..\..\run.cmd') build; if ($LASTEXITCODE -ne 0) { throw 'run.cmd build failed' } }
+if (-not (Test-Path $proof)) { throw 'build\5070-12gb\demo\proof.exe is missing: run the root live.cmd, which builds first' }
 if (-not (Test-Path "..\..\build\5070-12gb\bin\tc_gemm_$Kernel.spv")) { throw "build\5070-12gb\bin\tc_gemm_$Kernel.spv is missing: run the root run.cmd build first" }
 
 $fields = 'name,utilization.gpu,clocks.sm,clocks.max.sm,power.draw,power.limit,temperature.gpu,memory.used,memory.total'

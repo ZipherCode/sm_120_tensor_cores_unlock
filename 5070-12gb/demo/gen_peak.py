@@ -10,7 +10,7 @@ Modules: tc_peak_<fmt>_<acc>.spv for fmt in fp8 (16x16x32 e4m3) / f16 (16x16x16)
 FLOP per dispatch = groups * 8 subgroups * iters * NACC * 2 * 16 * 16 * KT.
 """
 import os, sys
-HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.join(HERE, "..", ".."); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.normpath(os.path.join(HERE, "..", "..")); sys.pycache_prefix = os.path.join(ROOT, "build", "pycache"); sys.path.insert(0, os.path.join(ROOT, "spirv"))
 from gen_spirv import E
 
 NACC = 8
