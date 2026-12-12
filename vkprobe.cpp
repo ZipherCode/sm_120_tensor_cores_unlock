@@ -1,24 +1,21 @@
-// vkprobe.cpp -- probe V0 of the Vulkan one-context track (2026-09-29, user's revised decision:
-// this machine ships on Windows, so Vulkan is the only unmeasured door to the OS's shaders and the
-// tensor math in ONE context; D3D12+CUDA were measured never to co-run a kernel on this WDDM stack).
+// vkprobe.cpp -- lists what the Vulkan driver offers for tensor-core work: for every physical device the cooperative-matrix table (shapes,
+// component types including fp8 e4m3 / e5m2, scopes, saturation), the float8 and cooperative-matrix2 feature bits and the queue families.
+// Enumeration only: no logical device is created and nothing is dispatched.  vulkaninfo prints the feature bits but not the per-shape table.
 //
-// V0 is pure enumeration, no device, no dispatch, zero TDR risk: it asks the driver for the actual
-// cooperative-matrix table (shapes, component types incl. fp8 E4M3, scopes, saturation), the
-// float8 feature bits, the cooperative-matrix2 feature bits, and the queue families (how many
-// compute queues exist -- probe V3 asks whether two Vulkan queues co-run, the question WDDM
-// answered "no" across APIs).  vulkaninfo prints the feature bits but not the per-shape table;
-// this is the table's first measurement on this card.
+// The CMake configure step compiles and runs this file to detect the card: it reads the "== device N: <name> ..." lines.  The last lines say
+// which device tc_gemm.exe, proof.exe and physics.exe would pick (the first one with VK_KHR_cooperative_matrix, VK_EXT_shader_float8 and the
+// 16x16x32 e4m3 -> f16 and 16x16x16 f16 -> f32 rows; the environment variable TC_DEVICE=<index> overrides, as it does for them).
 //
-// BUILD OUR OWN rules: no Vulkan SDK is installed or used.  The two headers under
-// third_party\Vulkan-Headers\ are Khronos' published API description (Apache-2.0/MIT, fetched with
-// their license); the only binary touched is vulkan-1.dll, the loader Windows already ships,
-// loaded dynamically.  Every declaration comes from the header, nothing is hand-guessed.
+// No Vulkan SDK is used.  The headers under third_party\Vulkan-Headers\ are Khronos' published API description (Apache-2.0 / MIT); the only
+// binary touched is the system's Vulkan loader (vulkan-1.dll or libvulkan.so.1), loaded at run time.
 //
-// build (no SDK, no import lib):
-//   cl.exe /std:c++17 /EHsc /O2 /nologo /I third_party\Vulkan-Headers\include\vulkan vkprobe.cpp /Fe:vkprobe.exe
-// run:
-//   vkprobe.exe            (writes the table to stdout; the harness saves it to a dated log)
+// build: the root CMakeLists.txt builds it into build\<folder>\vkprobe.exe.  By hand:
+//   cl.exe /std:c++17 /EHsc /O2 /nologo /I third_party\Vulkan-Headers\include\vulkan vkprobe.cpp
+// run:   vkprobe.exe            (writes to stdout; exit status 1 if no Vulkan loader or no device)
 
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #define VK_NO_PROTOTYPES
 #include "vulkan_core.h"
 #ifdef _WIN32
@@ -27,6 +24,8 @@
 #include <dlfcn.h>
 #endif
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 #include <string>
 
@@ -80,7 +79,7 @@ int main() {
 
     auto vkCreateInstance = get<PFN_vkCreateInstance>(nullptr, "vkCreateInstance");
     VkApplicationInfo app{ VK_STRUCTURE_TYPE_APPLICATION_INFO };
-    app.pApplicationName = "gpuos-vkprobe"; app.apiVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);
+    app.pApplicationName = "sm120-vkprobe"; app.apiVersion = VK_MAKE_API_VERSION(0, 1, 3, 0);
     VkInstanceCreateInfo ici{ VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ici.pApplicationInfo = &app;
     VkInstance inst{};
     if (vkCreateInstance(&ici, nullptr, &inst) != VK_SUCCESS) { printf("[vkprobe] vkCreateInstance failed\n"); return 1; }
@@ -91,9 +90,17 @@ int main() {
     auto vkGetPhysicalDeviceQueueFamilyProperties = get<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(inst, "vkGetPhysicalDeviceQueueFamilyProperties");
     auto vkGetCoopMatProps = get<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(inst, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR");
 
-    uint32_t n = 0; vkEnumeratePhysicalDevices(inst, &n, nullptr);
-    std::vector<VkPhysicalDevice> devs(n); vkEnumeratePhysicalDevices(inst, &n, devs.data());
-    printf("[vkprobe] %u physical device(s); loader is the Windows-shipped vulkan-1.dll, no SDK\n", n);
+    auto vkEnumerateDeviceExtensionProperties = get<PFN_vkEnumerateDeviceExtensionProperties>(inst, "vkEnumerateDeviceExtensionProperties");
+
+    uint32_t n = 0;
+    if (vkEnumeratePhysicalDevices(inst, &n, nullptr) != VK_SUCCESS) { printf("[vkprobe] vkEnumeratePhysicalDevices failed\n"); return 1; }
+    if (!n) { printf("[vkprobe] no Vulkan physical device\n"); return 1; }
+    std::vector<VkPhysicalDevice> devs(n);
+    if (vkEnumeratePhysicalDevices(inst, &n, devs.data()) != VK_SUCCESS) { printf("[vkprobe] vkEnumeratePhysicalDevices failed\n"); return 1; }
+    printf("[vkprobe] %u physical device(s)\n", n);
+    long want = -1;   // TC_DEVICE=<index>, as for tc_gemm.exe
+    if (const char* env = getenv("TC_DEVICE")) { char* end = nullptr; want = strtol(env, &end, 10); if (end == env || *end || want < 0 || want >= (long)n) { printf("[vkprobe] TC_DEVICE=%s is not a device index (0 .. %u)\n", env, n - 1); return 1; } }
+    long pick = -1; std::string pick_name;
 
     for (uint32_t d = 0; d < n; d++) {
         VkPhysicalDeviceCooperativeMatrixPropertiesKHR cmp{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_PROPERTIES_KHR };
@@ -130,34 +137,54 @@ int main() {
                cm2.cooperativeMatrixConversions, cm2.cooperativeMatrixPerElementOperations, cm2.cooperativeMatrixTensorAddressing,
                cm2.cooperativeMatrixBlockLoads);
 #endif
-        if (vkGetCoopMatProps) {
-            uint32_t nc = 0; vkGetCoopMatProps(devs[d], &nc, nullptr);
+        bool cm = false, listed = false;   // VK_KHR_cooperative_matrix listed; and VK_EXT_shader_float8 as well
+        {
+            uint32_t ne = 0; std::vector<VkExtensionProperties> ep; bool f8e = false;
+            if (vkEnumerateDeviceExtensionProperties(devs[d], nullptr, &ne, nullptr) == VK_SUCCESS) {
+                ep.resize(ne);
+                if (vkEnumerateDeviceExtensionProperties(devs[d], nullptr, &ne, ep.data()) == VK_SUCCESS)
+                    for (auto& x : ep) { if (!strcmp(x.extensionName, "VK_KHR_cooperative_matrix")) cm = true; if (!strcmp(x.extensionName, "VK_EXT_shader_float8")) f8e = true; }
+            }
+            listed = cm && f8e;
+            printf("  extensions: VK_KHR_cooperative_matrix %s, VK_EXT_shader_float8 %s\n", cm ? "yes" : "no", f8e ? "yes" : "no");
+        }
+        bool shape_fp8 = false, shape_f16 = false;   // the 16x16x32 e4m3 -> f16 row and the 16x16x16 f16 -> f32 row (subgroup scope)
+        if (vkGetCoopMatProps && cm) {
+            uint32_t nc = 0;
+            if (vkGetCoopMatProps(devs[d], &nc, nullptr) != VK_SUCCESS) { printf("  cooperative-matrix table: the query failed\n"); nc = 0; }
             std::vector<VkCooperativeMatrixPropertiesKHR> cs(nc);
-            for (auto& c : cs) c.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR;
-            vkGetCoopMatProps(devs[d], &nc, cs.data());
+            for (auto& c : cs) { c = {}; c.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR; }
+            if (nc && vkGetCoopMatProps(devs[d], &nc, cs.data()) != VK_SUCCESS) { printf("  cooperative-matrix table: the query failed\n"); nc = 0; cs.clear(); }
             printf("  cooperative-matrix table: %u entries (MxNxK  A  B  C  Result  sat  scope)\n", nc);
             int nfp8 = 0;
             for (auto& c : cs) {
                 bool fp8 = false;
 #ifdef VK_EXT_shader_float8
                 fp8 = (c.AType == VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT || c.AType == VK_COMPONENT_TYPE_FLOAT8_E5M2_EXT);
+                if (c.scope == VK_SCOPE_SUBGROUP_KHR && c.MSize == 16 && c.NSize == 16 && c.KSize == 32 && c.AType == VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT && c.BType == VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT &&
+                    c.CType == VK_COMPONENT_TYPE_FLOAT16_KHR && c.ResultType == VK_COMPONENT_TYPE_FLOAT16_KHR) shape_fp8 = true;
 #endif
+                if (c.scope == VK_SCOPE_SUBGROUP_KHR && c.MSize == 16 && c.NSize == 16 && c.KSize == 16 && c.AType == VK_COMPONENT_TYPE_FLOAT16_KHR && c.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                    c.CType == VK_COMPONENT_TYPE_FLOAT32_KHR && c.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR) shape_f16 = true;
                 if (fp8) nfp8++;
                 printf("   %s %3ux%-3ux%-3u  %-8s %-8s %-8s %-8s %d  %s\n", fp8 ? "*" : " ",
                        c.MSize, c.NSize, c.KSize, comp_name(c.AType), comp_name(c.BType), comp_name(c.CType),
                        comp_name(c.ResultType), c.saturatingAccumulation, scope_name(c.scope));
             }
             printf("  fp8 rows (*): %d of %u\n", nfp8, nc);
-        } else printf("  vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR not resolvable through this loader\n");
+        } else printf("  cooperative-matrix table: not available (%s)\n", !cm ? "the device does not list VK_KHR_cooperative_matrix" : "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR is not resolvable through this loader");
+        if (listed && shape_fp8 && shape_f16 && (want < 0 || want == (long)d) && pick < 0) { pick = (long)d; pick_name = p.deviceName; }
 
         uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(devs[d], &nq, nullptr);
         std::vector<VkQueueFamilyProperties> qs(nq); vkGetPhysicalDeviceQueueFamilyProperties(devs[d], &nq, qs.data());
-        printf("  queue families: %u  (V3's question: do two compute queues co-run on this driver?)\n", nq);
+        printf("  queue families: %u\n", nq);
         for (uint32_t q = 0; q < nq; q++)
             printf("    family %u: count %2u flags 0x%03x%s%s%s%s\n", q, qs[q].queueCount, qs[q].queueFlags,
                    (qs[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) ? " gfx" : "", (qs[q].queueFlags & VK_QUEUE_COMPUTE_BIT) ? " compute" : "",
                    (qs[q].queueFlags & VK_QUEUE_TRANSFER_BIT) ? " copy" : "", (qs[q].queueFlags & VK_QUEUE_SPARSE_BINDING_BIT) ? " sparse" : "");
     }
-    printf("\n[vkprobe] V0 done: enumeration only, nothing dispatched.\n");
+    if (pick >= 0) printf("\n[vkprobe] tc_gemm.exe would use device %ld: %s\n", pick, pick_name.c_str());
+    else printf("\n[vkprobe] no device%s has the 16x16x32 fp8-e4m3 -> f16 and 16x16x16 f16 -> f32 cooperative-matrix rows: tc_gemm.exe cannot run here\n", want >= 0 ? " selected by TC_DEVICE" : "");
+    printf("[vkprobe] done: enumeration only, nothing dispatched.\n");
     return 0;
 }

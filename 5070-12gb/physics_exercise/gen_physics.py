@@ -43,14 +43,7 @@ class EStock(E):
         self.uvec3 = m.type("OpTypeVector", self.u32, 3); self.uvec4 = m.type("OpTypeVector", self.u32, 4); self.vec4 = m.type("OpTypeVector", self.f32, 4)
         self.fn_type = m.type("OpTypeFunction", self.void)
         self.blocks = []; self.cur = None; self.locals = []; self.fn_id = m.id(); self.entry_label = m.id()
-        self.loops = []; self.functions = []; self._fn_saved = None; self.np_access = False; self.sc_of_ptr = {}; self.sc_of_id = {}; self.view_shift = {}
-
-def buffer8(e, binding, elem_t, name):
-    """a storage buffer of 8-byte elements (a vector of 4 halves); E.buffer knows the strides 1, 2, 4 and 16 only"""
-    m = e.m; arr = m.ins(m.types, "OpTypeRuntimeArray", elem_t, result=True); m.decorate(arr, "ArrayStride", 8)
-    st = m.ins(m.types, "OpTypeStruct", arr, result=True); m.decorate(st, "Block"); m.member_decorate(st, 0, "Offset", 0)
-    v = m.ins(m.types, "OpVariable", G.enum("StorageClass", "StorageBuffer"), result=True, result_type=e.ptr("StorageBuffer", st))
-    m.decorate(v, "DescriptorSet", 0); m.decorate(v, "Binding", binding); m.name(v, name); e.interface.append(v); return v
+        self.loops = []
 
 # ======================================================================= the stock path: FP32 SGEMM on the shader cores
 def build_sgemm(RM=4, RN=8, BK=32):
@@ -130,7 +123,7 @@ def build_gemm_f16_h(BM=128, BN=64, BK=64, WM=4, WN=2):
     hvec4 = e.m.type("OpTypeVector", e.f16, 4)
     lid = e.builtin("LocalInvocationId", e.uvec3); sgid = e.builtin("SubgroupId", e.u32); wgid = e.builtin("WorkgroupId", e.uvec3); lane_v = e.builtin("SubgroupLocalInvocationId", e.u32)
     pc = e.push_block([e.u32, e.u32, e.u32, e.u32, e.f32, e.f32, e.u32, e.u32])
-    A = e.buffer(0, e.uvec4, 16, "A"); W = e.buffer(1, e.uvec4, 16, "W"); O16 = buffer8(e, 4, hvec4, "O16")
+    A = e.buffer(0, e.uvec4, 16, "A"); W = e.buffer(1, e.uvec4, 16, "W"); O16 = e.buffer(4, hvec4, 8, "O16")
     As = e.shared(e.uvec4, BM * ROWV, "As"); Bs = e.shared(e.uvec4, BN * ROWV, "Bs")
     ACC = e.coopmat(e.f32, 16, 16, 2); A16 = e.coopmat(e.f16, 16, 16, 2); MA = e.coopmat(e.f16, 16, 16, 0); MB = e.coopmat(e.f16, 16, 16, 1)
     pWG = e.ptr("Workgroup", e.uvec4); pSB4 = e.ptr("StorageBuffer", e.uvec4); pSBh = e.ptr("StorageBuffer", hvec4)
@@ -208,7 +201,7 @@ def _elementwise(half):
     else: e = EStock((256, 1, 1), ["Shader", "VulkanMemoryModel"], []); ot = e.vec4
     gid = e.builtin("GlobalInvocationId", e.uvec3)
     return e, ot, gid
-def _out(e, half, binding, ot, name): return buffer8(e, binding, ot, name) if half else e.buffer(binding, ot, 16, name)
+def _out(e, half, binding, ot, name): return e.buffer(binding, ot, 8 if half else 16, name)
 
 def build_modal(half):
     e, ot, gid = _elementwise(half)

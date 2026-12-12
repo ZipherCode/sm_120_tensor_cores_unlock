@@ -10,6 +10,7 @@ $log = Join-Path $out 'proof_log.txt'
 Start-Transcript -Path $log -Force | Out-Null
 $fails = 0
 function Run($exe, $args_) { & $exe @args_; if ($LASTEXITCODE -ne 0) { $script:fails++ } }
+try {
 
 "=== build ==="
 cmd /c (Join-Path $here '..\..\run.cmd') build; if ($LASTEXITCODE -ne 0) { throw 'build failed' }
@@ -29,9 +30,13 @@ Run $proof @('scale', 'fp8_w128x64x128e')
 "`n=== sustained load with nvidia-smi sampling every 100 ms ==="
 $csv = Join-Path $env:TEMP 'proof_smi.csv'; Remove-Item $csv -ErrorAction SilentlyContinue
 $smi = Start-Process nvidia-smi -ArgumentList '--query-gpu=timestamp,utilization.gpu,clocks.sm,power.draw,temperature.gpu', '--format=csv,noheader,nounits', '-lms', '100', '-f', $csv -PassThru -WindowStyle Hidden
-Start-Sleep -Milliseconds 500
-$sus = & $proof sustain fp8_w128x64x128e 10; $sus; if ($LASTEXITCODE -ne 0) { $fails++ }
-Stop-Process -Id $smi.Id -Force; Start-Sleep -Milliseconds 300
+try {
+    Start-Sleep -Milliseconds 500
+    $sus = & $proof sustain fp8_w128x64x128e 10; $sus; if ($LASTEXITCODE -ne 0) { $fails++ }
+} finally {
+    Stop-Process -Id $smi.Id -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Milliseconds 300
 $rows = Get-Content $csv | ForEach-Object { $c = $_ -split ',\s*'; [pscustomobject]@{ util = [double]$c[1]; clk = [double]$c[2]; pwr = [double]$c[3]; temp = [double]$c[4] } } | Where-Object { $_.util -ge 90 }
 $clk = ($rows | Measure-Object clk -Average -Maximum); $pwr = ($rows | Measure-Object pwr -Average -Maximum); $tmp = ($rows | Measure-Object temp -Maximum)
 "[nvidia-smi] {0} samples at >=90% utilization: SM clock avg {1:N0} MHz (max {2:N0}), power avg {3:N0} W (max {4:N0}), temperature max {5:N0} C" -f $rows.Count, $clk.Average, $clk.Maximum, $pwr.Average, $pwr.Maximum, $tmp.Maximum
@@ -58,5 +63,7 @@ $ceil_max = $sm * $lanes * 2 * $maxclk / 1e6
 
 "`n=== verdict ==="
 if ($fails -eq 0) { "ALL PASS: correct at full size, every timed launch verified, both sabotages caught exactly, rate {0:N1}x above anything sm_120 can reach without its tensor cores." -f ($rate / (2 * $ceil_max)) } else { "$fails FAILURE(S): see above" }
-Stop-Transcript | Out-Null
+} finally {
+    Stop-Transcript | Out-Null
+}
 exit $fails

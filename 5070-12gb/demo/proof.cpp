@@ -14,6 +14,9 @@
 //
 // It reuses tc_gemm.cpp's device setup verbatim (the same features, the same modules), and adds only what the questions need.
 #define NOMINMAX
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #define VK_NO_PROTOTYPES
 #include "vulkan_core.h"
 // tc_gemm.cpp's device creation, extended (without editing it) by VK_NV_cooperative_matrix2 when the card has it: the workgroup-scope kernels need it
@@ -211,7 +214,7 @@ static int run_verify(const std::string& bin, const std::string& kind, uint32_t 
     if (!sa) fails++;
 
     // [4] sabotage B: change ONE element of W on the device (k0 of row n0) after the host's reference is fixed.
-    const int n0 = (int)(N * 3 / 7) / 1 % N, k0 = (int)(K * 5 / 9) % K; const size_t wi = (size_t)n0 * K + k0; const float wold = P.wa[wi]; const float wnew = wold < 2 ? wold + 1 : wold - 1; const float delta = wnew - wold;
+    const int n0 = (int)(N * 3 / 7), k0 = (int)(K * 5 / 9); const size_t wi = (size_t)n0 * K + k0; const float wold = P.wa[wi]; const float wnew = wold < 2 ? wold + 1 : wold - 1; const float delta = wnew - wold;
     uint8_t save[2]; const size_t es = P.f16 ? 2 : 1; memcpy(save, (uint8_t*)P.W.map + wi * es, es);
     if (P.f16) { uint16_t h = f32_to_f16(wnew); memcpy((uint8_t*)P.W.map + wi * 2, &h, 2); } else ((uint8_t*)P.W.map)[wi] = int_to_e4m3((int)wnew);
     launch(P.p, P.s, g, gx, gy, poison);
@@ -306,7 +309,8 @@ static int run_info() {
     VkPhysicalDeviceProperties2 p2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &sm }; vkGetPhysicalDeviceProperties2_(phys, &p2);
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(phys, &mp);
     printf("[info] SM count (VK_NV_shader_sm_builtins, from the driver): %u; warps per SM %u; timestamp period %.3f ns\n", sm.shaderSMCount, sm.shaderWarpsPerSM, ts_period_ns);
-    printf("[info] BAR heap (device-local + host-visible) %.0f MiB; device-local heap %.0f MiB\n", mp.memoryHeaps[mp.memoryTypes[memtype_bar].heapIndex].size / 1048576.0, mp.memoryHeaps[mp.memoryTypes[memtype_dev].heapIndex].size / 1048576.0);
+    auto heap_mib = [&](uint32_t type) { return type == ~0u ? 0.0 : mp.memoryHeaps[mp.memoryTypes[type].heapIndex].size / 1048576.0; };   // a missing memory type is not an index
+    printf("[info] BAR heap (device-local + host-visible) %.0f MiB; device-local heap %.0f MiB\n", heap_mib(memtype_bar), heap_mib(memtype_dev));
     {   // VK_NV_cooperative_matrix2: workgroup-scope matrices of flexible size, tensor-addressed loads (the driver builds the staging itself)
         VkPhysicalDeviceCooperativeMatrix2PropertiesNV c2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_PROPERTIES_NV };
         VkPhysicalDeviceProperties2 q{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &c2 }; vkGetPhysicalDeviceProperties2_(phys, &q);
@@ -323,17 +327,46 @@ static int run_info() {
     return 0;
 }
 
+static void proof_usage() {
+    printf("usage: proof.exe info                         the card as the driver reports it (SM count, memory heaps, cooperative-matrix2 table)\n"
+           "       proof.exe verify  [kind] [reps]        the whole adversarial sequence at 16384 x 2048 x 2048 (default 30 timed launches)\n"
+           "       proof.exe quick   [kind [M N K]]       one kernel: 65,536 outputs checked bit for bit, then timed (default 16384 2048 2048)\n"
+           "       proof.exe scale   [kind]               K = 512 .. 8192: the time must grow with the work\n"
+           "       proof.exe sustain [kind] [seconds]     back-to-back launches for nvidia-smi to watch (default 10 s)\n"
+           "       proof.exe peak    [seconds]            the tensor-core ceiling: modules that do nothing but MulAdds (default 3 s each)\n"
+           "       proof.exe stats   <kind>...            the driver's compile statistics of the kernels\n"
+           "  kind: fp8_w128x64x128e (default) | f16_w128x64x64e | fp8 | f16 | f16_fast | f16_plain | any bin/tc_gemm_<kind>.spv; TC_DEVICE=<index> picks the GPU\n");
+}
+static bool num(const char* s, double& v) { char* end = nullptr; v = strtod(s, &end); return end != s && !*end && v > 0; }
+
 int main(int argc, char** argv) {
-    if (argc < 2) { printf("usage: proof.exe info | verify <kind> [reps] | scale <kind> | sustain <kind> <seconds>\n"); return 2; }
-    const std::string mode = argv[1], kind = argc > 2 ? argv[2] : "fp8_w128x64x128e", bin = exe_dir() + "..\\bin\\";
+    if (argc < 2) { proof_usage(); return 2; }
+    const std::string mode = argv[1], bin = exe_dir() + "..\\bin\\";
+    // the arguments per mode: info -, verify [kind] [reps], quick [kind [M N K]], scale [kind], sustain [kind] [seconds], peak [seconds], stats <kind>...
+    std::string kind = "fp8_w128x64x128e"; double x[3] = { 0, 0, 0 }; double reps = 30, seconds = mode == "peak" ? 3 : 10; uint32_t M = 16384, N = 2048, K = 2048; bool bad = false;
+    const int n = argc - 2; char** v = argv + 2;
+    if (mode == "info") bad = n != 0;
+    else if (mode == "peak") { bad = n > 1 || (n == 1 && !num(v[0], seconds)); }
+    else if (mode == "stats") bad = n < 1;
+    else if (mode == "verify" || mode == "sustain") {
+        double* dst = mode == "verify" ? &reps : &seconds; bad = n > 2;
+        if (!bad && n == 2) { kind = v[0]; bad = !num(v[1], *dst); }
+        else if (!bad && n == 1) { if (isdigit((unsigned char)v[0][0])) bad = !num(v[0], *dst); else kind = v[0]; }
+    }
+    else if (mode == "scale") { bad = n > 1; if (n == 1) kind = v[0]; }
+    else if (mode == "quick") {
+        bad = !(n == 0 || n == 1 || n == 4); if (n >= 1) kind = v[0];
+        if (n == 4) { bad = !(num(v[1], x[0]) && num(v[2], x[1]) && num(v[3], x[2])); M = (uint32_t)x[0]; N = (uint32_t)x[1]; K = (uint32_t)x[2]; }
+    }
+    else { printf("unknown mode %s\n", mode.c_str()); proof_usage(); return 2; }
+    if (bad) { printf("proof: bad arguments for %s\n", mode.c_str()); proof_usage(); return 2; }
     want_stats = mode == "stats";
     init_device(); init_layouts(); init_proof();
     if (mode == "stats") { for (int i = 2; i < argc; i++) print_stats(make_pipeline(bin + "tc_gemm_" + argv[i] + ".spv"), argv[i]); return 0; }
     if (mode == "info") return run_info();
-    if (mode == "verify") return run_verify(bin, kind, 16384, 2048, 2048, argc > 3 ? atoi(argv[3]) : 30);
+    if (mode == "verify") return run_verify(bin, kind, 16384, 2048, 2048, (int)reps);
     if (mode == "scale") return run_scale(bin, kind);
-    if (mode == "quick") return run_quick(bin, kind, argc > 5 ? atoi(argv[3]) : 16384, argc > 5 ? atoi(argv[4]) : 2048, argc > 5 ? atoi(argv[5]) : 2048, 30);
-    if (mode == "peak") return run_peak(bin, argc > 2 ? atof(argv[2]) : 3);
-    if (mode == "sustain") return run_sustain(bin, kind, argc > 3 ? atof(argv[3]) : 10);
-    printf("unknown mode\n"); return 2;
+    if (mode == "quick") return run_quick(bin, kind, M, N, K, 30);
+    if (mode == "peak") return run_peak(bin, seconds);
+    return run_sustain(bin, kind, seconds);
 }

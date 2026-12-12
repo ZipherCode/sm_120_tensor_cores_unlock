@@ -23,7 +23,11 @@
 //   physics.exe shot <file.bmp> [N] [frames]   run the window's loop without a window and save the last frame
 //
 // keys: Space pause, R restart, Esc quit.       build: ..\..\run.cmd build       N: a multiple of 128 (512 .. 4096)
+// The GPU is the first device with the cooperative-matrix shapes the kernels need (see tc_gemm.cpp); TC_DEVICE=<index> picks another.
 #define NOMINMAX
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #define VK_NO_PROTOTYPES
 #include "vulkan_core.h"
 #define main tc_gemm_main
@@ -174,7 +178,7 @@ static int run_bench(uint32_t N, uint32_t steps, Side S[2]) {
     }
     for (int i = 0; i < 2; i++) {
         Side& s = S[i]; reset_side(s); run_steps(s, 4, false); reset_side(s); s.gpu_ms = 0;   // warm-up, then from rest
-        while (s.step < steps) run_steps(s, std::min<uint64_t>(16, steps - s.step), s.step + 16 >= steps);
+        while (s.step < steps) run_steps(s, (uint32_t)std::min<uint64_t>(16, steps - s.step), s.step + 16 >= steps);
         rate[i] = s.step / (s.gpu_ms / 1e3);
         printf("[bench] %-8s %u steps in %.1f ms of GPU time: %.3f ms a step = %.1f steps/s = %.1f TFLOP/s through the whole step = %.2fx real time\n", s.name, steps, s.gpu_ms, s.gpu_ms / steps, rate[i], rate[i] * step_flop(N) / 1e12, rate[i] * DT_SECONDS);
     }
@@ -278,10 +282,14 @@ static int run_window(Side S[2], double budget_ms) {
 }
 
 int main(int argc, char** argv) {
+    const char* usage_text = "usage: physics.exe [N] | bench [N] [steps] | shot <file.bmp> [N] [frames]   (N: a multiple of 128, 512 .. 4096, default 2048; TC_DEVICE=<index> picks the GPU)\n";
     const std::string mode = argc > 1 && !isdigit((unsigned char)argv[1][0]) ? argv[1] : "window"; int a = mode == "window" ? 1 : 2;
-    const char* shot_path = nullptr; if (mode == "shot") { if (argc < 3) { printf("usage: physics.exe shot <file.bmp> [N] [frames]\n"); return 2; } shot_path = argv[2]; a = 3; }
-    if (mode != "window" && mode != "bench" && mode != "shot") { printf("usage: physics.exe [N] | bench [N] [steps] | shot <file.bmp> [N] [frames]\n"); return 2; }
-    const uint32_t N = argc > a ? (uint32_t)strtoul(argv[a], nullptr, 0) : 2048, count = argc > a + 1 ? (uint32_t)strtoul(argv[a + 1], nullptr, 0) : (mode == "bench" ? 256 : 60);
+    if (mode != "window" && mode != "bench" && mode != "shot") { printf("%s", usage_text); return 2; }
+    const char* shot_path = nullptr; if (mode == "shot") { if (argc < 3) { printf("%s", usage_text); return 2; } shot_path = argv[2]; a = 3; }
+    if (argc > a + (mode == "window" ? 1 : 2)) { printf("physics: unexpected arguments\n%s", usage_text); return 2; }   // window takes N; bench and shot take N and a count
+    auto number = [&](int i, uint32_t def, uint32_t& v) { if (argc <= i) { v = def; return true; } char* end = nullptr; const unsigned long long x = strtoull(argv[i], &end, 0); if (end == argv[i] || *end || argv[i][0] == '-' || x > 0xFFFFFFFFull) return false; v = (uint32_t)x; return true; };
+    uint32_t N = 0, count = 0;
+    if (!number(a, 2048, N) || !number(a + 1, mode == "bench" ? 256 : 60, count)) { printf("physics: N and the count must be unsigned integers\n%s", usage_text); return 2; }
     if (N < 512 || N > 4096 || N % 128) { printf("[physics] N must be a multiple of 128 between 512 and 4096\n"); return 2; }
     init_device(); init_layouts(); init_physics();
     const uint32_t mem = memtype_bar != ~0u ? memtype_bar : memtype_sys;   // device-local memory the host can also write (the operands are uploaded once)

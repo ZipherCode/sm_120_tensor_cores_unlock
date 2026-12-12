@@ -30,7 +30,7 @@ def build_cm2(BM, BN, BK, fold=1, kn=False, fmt="fp8", unroll=1):
     def wmat(comp, r, c, use): return m.type("OpTypeCooperativeMatrixKHR", comp, WG, e.cu(r), e.cu(c), e.cu(use))
     MA = wmat(ET, BM, BK, 0); MB = wmat(ET, BK, BN, 1); A16 = wmat(e.f16, BM, BN, 2); ACC = wmat(e.f32, BM, BN, 2)
     TL = m.type("OpTypeTensorLayoutNV", e.cu(2), e.cu(0))            # 2 dimensions, clamp mode Undefined (M, N, K are multiples of the tile)
-    fls = m.type("OpConstantFalse", e.bool) if False else m.ins(m.types, "OpConstantFalse", result=True, result_type=e.bool)
+    fls = m.ins(m.types, "OpConstantFalse", result=True, result_type=e.bool)
     TV = m.type("OpTypeTensorViewNV", e.cu(2), fls, e.cu(1), e.cu(0))  # the transposing view: matrix (row, col) -> tensor (dim 1, dim 0)
     pf8 = e.ptr("StorageBuffer", ET); pf32 = e.ptr("StorageBuffer", e.f32); pPCu = e.ptr("PushConstant", e.u32); pPCf = e.ptr("PushConstant", e.f32); pIn = e.ptr("Input", e.u32)
     zA = e.cmat0(MA, m.const(ET, 0)); zB = e.cmat0(MB, m.const(ET, 0)); z16 = e.cmat0(A16, e.ch0()); z32 = e.cmat0(ACC, e.cf(0.0))

@@ -1,26 +1,36 @@
-// tc_gemm.cpp -- THE TENSOR-CORE PATH, STANDALONE (2026-12-10): one fp8 cooperative-matrix GEMM on the card's tensor cores through OUR
-// own SPIR-V (spirv\gen_spirv.py -> bin\tc_gemm_fp8.spv), the system's Vulkan loader (vulkan-1.dll on Windows, libvulkan.so.1 on Linux,
-// loaded at run time) and the Khronos headers.  No SDK, no CUDA, no import library, nothing of the GPU OS or of the compiler front end.
+// tc_gemm.cpp -- one fp8 or fp16 cooperative-matrix GEMM on the card's tensor cores, through the SPIR-V that spirv\ emits (make_modules.py), the
+// system's Vulkan loader (vulkan-1.dll on Windows, libvulkan.so.1 on Linux, loaded at run time) and the Khronos headers.  No Vulkan SDK, no CUDA,
+// no import library.
 //
-//   tc_gemm.exe check [fp8|f16|f16_fast|f16_plain] [M N K]    X[M x K] * W[N x K]^T + bias on the tensor cores against a host reference, two datasets:
-//                                "int"  small integers (-2..2): every partial sum is exact, so the device's f32 result must be
-//                                       BIT-IDENTICAL to the host's integer sums -- the proof that the product ran and ran right;
-//                                "rand" random values: fp8 and f16_fast accumulate in f16 inside each K block (a 4 % / 0.5 % tolerance of max |ref|);
-//                                       f16 and f16_plain accumulate in f32 (0.1 % / 0.01 %).
-//                                M and N multiples of 128, K a multiple of 128 (defaults 256 256 1024).
-//   tc_gemm.exe rate  [fp8|f16|f16_fast|f16_plain] [M N K]    the same kernel on device-local buffers, best of 3, in TFLOP/s (defaults 16384 2048 2048).
-//   fp8 (default): bin\tc_gemm_fp8.spv after bin\tc_pack.spv packs X (f32) to e4m3 on the device.  The fp16 kernels (spirv\gen_tc16.py, 16 x 16 x 16
-//   tiles) take f16 operands the host converts (there is no f16 pack stage): f16_fast = bin\tc_gemm_f16_fast.spv, the staged kernel with f16 block
-//   accumulators folded into f32 (the fastest); f16 = bin\tc_gemm_f16.spv, staged, every MulAdd into f32; f16_plain = the unstaged readable one.
+//   tc_gemm.exe check [kind] [M N K]            X[M x K] * W[N x K]^T + bias on the tensor cores against a host reference, on two datasets:
+//        "int"   small integers (-2..2): every partial sum is exact, so the device's f32 result must be BIT-IDENTICAL to the host's integer sums;
+//        "rand"  random values: the kernels that accumulate in f16 inside each K block (fp8, f16_fast, the wide tiles) must stay within 4 % / 0.5 %
+//                (max / mean error) of max |ref|, the f32-accumulating ones (f16, f16_plain) within 0.1 % / 0.01 %.
+//        M and N multiples of the kernel's tile (128 unless its name says otherwise), K a multiple of 128; defaults 256 256 1024.
+//   tc_gemm.exe rate  [kind] [M N K [launches]] the same kernel on device-local buffers, 5 warm-ups then the timed launches (default 20), best and median
+//                                               in TFLOP/s; defaults 16384 2048 2048.
+//   tc_gemm.exe stats [kind]                    the driver's compile statistics for the kernel (registers a thread, spills, shared memory), where the
+//                                               driver has VK_KHR_pipeline_executable_properties.
+//   kind: fp8 (the default: bin\tc_pack.spv packs X from f32 to e4m3 on the device first), f16, f16_fast, f16_plain, fp8_w128x64x128e,
+//         f16_w128x64x64e, or any other bin\tc_gemm_<kind>.spv; a "_w<BM>x<BN>x<BK>" in the name gives its tile.  The f16 kernels (spirv\gen_tc16.py,
+//         16 x 16 x 16 tiles) take f16 operands that the host converts: f16_fast accumulates each K block in f16 and folds it into f32, f16
+//         accumulates every MulAdd in f32 (staged), f16_plain is the unstaged readable one.
+//
+// THE DEVICE: the first physical device that lists VK_KHR_cooperative_matrix and VK_EXT_shader_float8 and has the 16 x 16 x 32 e4m3 -> f16 and
+// 16 x 16 x 16 f16 -> f32 rows in its cooperative-matrix table; set TC_DEVICE=<index> to use a particular one.  The chosen device is printed.
 //
 // WHAT SWITCHES THE PATH ON (all of it is in init_device()):
 //   the device extensions VK_KHR_cooperative_matrix and VK_EXT_shader_float8, the features cooperativeMatrix, shaderFloat8 +
 //   shaderFloat8CooperativeMatrix, Vulkan 1.2's shaderFloat16 / shaderInt8 / storageBuffer8BitAccess / vulkanMemoryModel (+DeviceScope),
 //   Vulkan 1.1's storageBuffer16BitAccess; and the module's capabilities (CooperativeMatrixKHR, Float8CooperativeMatrixEXT, ...) which
-//   gen_spirv.py declares.  The driver lowers OpCooperativeMatrixMulAddKHR on a 16 x 16 x 32 fp8 tile to the card's tensor-core
-//   instruction; the shape must be in the device's cooperative-matrix table (vkprobe.exe prints it; this program checks the two it needs).
+//   spirv\gen_spirv.py declares.  The driver lowers OpCooperativeMatrixMulAddKHR on a 16 x 16 x 32 fp8 tile to the card's tensor-core
+//   instruction; the shape must be in the device's cooperative-matrix table (vkprobe.exe prints it).
 //
-// build: see build.cmd (cl.exe /std:c++17 /O2 /I third_party\Vulkan-Headers\include\vulkan tc_gemm.cpp)
+// build: the root CMakeLists.txt (run.cmd) builds it into build\<folder>\tc_gemm.exe with the modules in build\<folder>\bin\.  By hand:
+//   cl.exe /std:c++17 /EHsc /O2 /I third_party\Vulkan-Headers\include\vulkan tc_gemm.cpp
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #define VK_NO_PROTOTYPES
 #include "vulkan_core.h"
 #ifdef _WIN32
@@ -61,9 +71,49 @@ static std::string exe_dir() { char b[4096]; DWORD n = GetModuleFileNameA(nullpt
 static double now_ms() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static std::string exe_dir() { char b[4096]; ssize_t n = readlink("/proc/self/exe", b, sizeof b - 1); std::string s(b, n > 0 ? (size_t)n : 0); size_t p = s.find_last_of('/'); return p == std::string::npos ? std::string("./") : s.substr(0, p + 1); }
 #endif
-static bool read_file(const std::string& p, std::vector<uint8_t>& out) { FILE* f = fopen(p.c_str(), "rb"); if (!f) return false; fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); out.resize(n); size_t g = fread(out.data(), 1, n, f); fclose(f); return g == (size_t)n; }
+static bool read_file(const std::string& p, std::vector<uint8_t>& out) {
+    FILE* f = fopen(p.c_str(), "rb"); if (!f) return false;
+    const long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1; bool ok = n > 0 && fseek(f, 0, SEEK_SET) == 0;
+    if (ok) { out.resize((size_t)n); ok = fread(out.data(), 1, (size_t)n, f) == (size_t)n; }
+    fclose(f); return ok;
+}
+// M, N, K non-zero, M and N multiples of the tile, K of 128; the modules index with 32 bits, so each of M*K, N*K and M*N must stay below 2^32
+static bool sizes_ok(uint32_t M, uint32_t N, uint32_t K, uint32_t BM, uint32_t BN, const char* tag) {
+    if (!M || !N || !K || M % BM || N % BN || K % 128) { printf("[%s] M must be a multiple of %u, N of %u, K of 128 (none zero)\n", tag, BM, BN); return false; }
+    if ((uint64_t)M * K > 0xFFFFFFFFull || (uint64_t)N * K > 0xFFFFFFFFull || (uint64_t)M * N > 0xFFFFFFFFull) { printf("[%s] M*K, N*K and M*N must each be below 2^32\n", tag); return false; }
+    return true;
+}
 
 static uint32_t fam_gfx = ~0u, memtype_sys = ~0u, memtype_bar = ~0u, memtype_dev = ~0u;
+
+// ---------------------------------------------------------------- choosing the device: the extensions and the cooperative-matrix rows the modules need
+static bool device_extensions(VkPhysicalDevice d, std::vector<VkExtensionProperties>& out) {
+    uint32_t n = 0; if (vkEnumerateDeviceExtensionProperties(d, nullptr, &n, nullptr) != VK_SUCCESS) return false;
+    out.resize(n); return vkEnumerateDeviceExtensionProperties(d, nullptr, &n, out.data()) == VK_SUCCESS;
+}
+static bool has_extension(const std::vector<VkExtensionProperties>& ex, const char* name) { for (auto& x : ex) if (!strcmp(x.extensionName, name)) return true; return false; }
+struct Shapes {   // what a device's cooperative-matrix table offers on the subgroup scope
+    bool exts = false;                                                   // VK_KHR_cooperative_matrix and VK_EXT_shader_float8 are listed
+    uint32_t entries = 0;
+    bool fp8_f16 = false, fp8_f32 = false, f16_f32 = false, f16_f16 = false;   // 16x16x32 e4m3 x e4m3 -> f16 | -> f32; 16x16x16 f16 x f16 -> f32 | -> f16
+    bool ok() const { return exts && fp8_f16 && f16_f32; }              // the fp8 kernels' block accumulator and the f16 kernels' accumulator
+};
+static bool read_shapes(VkPhysicalDevice d, Shapes& s) {   // false: the driver's answer could not be read
+    std::vector<VkExtensionProperties> ex; if (!device_extensions(d, ex)) return false;
+    s.exts = has_extension(ex, "VK_KHR_cooperative_matrix") && has_extension(ex, "VK_EXT_shader_float8");
+    if (!s.exts || !vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR) return true;
+    uint32_t nc = 0; if (vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(d, &nc, nullptr) != VK_SUCCESS) return false;
+    std::vector<VkCooperativeMatrixPropertiesKHR> cs(nc); for (auto& c : cs) { c = {}; c.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR; }
+    if (nc && vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(d, &nc, cs.data()) != VK_SUCCESS) return false;
+    s.entries = nc;
+    for (auto& c : cs) {
+        if (c.scope != VK_SCOPE_SUBGROUP_KHR || c.MSize != 16 || c.NSize != 16) continue;
+        const bool same_ab = c.AType == c.BType, same_cr = c.CType == c.ResultType;
+        if (c.KSize == 32 && same_ab && c.AType == VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT && same_cr) { if (c.CType == VK_COMPONENT_TYPE_FLOAT16_KHR) s.fp8_f16 = true; if (c.CType == VK_COMPONENT_TYPE_FLOAT32_KHR) s.fp8_f32 = true; }
+        if (c.KSize == 16 && same_ab && c.AType == VK_COMPONENT_TYPE_FLOAT16_KHR && same_cr) { if (c.CType == VK_COMPONENT_TYPE_FLOAT32_KHR) s.f16_f32 = true; if (c.CType == VK_COMPONENT_TYPE_FLOAT16_KHR) s.f16_f16 = true; }
+    }
+    return true;
+}
 
 // ---------------------------------------------------------------- the device: the extensions and features that switch the tensor-core path on
 static void init_device() {
@@ -83,21 +133,22 @@ static void init_device() {
     CHK(vkCreateInstance(&ici, nullptr, &inst), "vkCreateInstance");
     LI(vkEnumeratePhysicalDevices) LI(vkGetPhysicalDeviceProperties) LI(vkGetPhysicalDeviceQueueFamilyProperties) LI(vkGetPhysicalDeviceMemoryProperties) LI(vkCreateDevice) LI(vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR) LI(vkEnumerateDeviceExtensionProperties) LI(vkGetPhysicalDeviceFeatures2)
     dpa = (PFN_vkGetDeviceProcAddr)ipa(inst, "vkGetDeviceProcAddr");
-    uint32_t n = 0; vkEnumeratePhysicalDevices(inst, &n, nullptr); std::vector<VkPhysicalDevice> ds(n); vkEnumeratePhysicalDevices(inst, &n, ds.data());
+    uint32_t n = 0; CHK(vkEnumeratePhysicalDevices(inst, &n, nullptr), "vkEnumeratePhysicalDevices");
     if (!n) { printf("[tc_gemm] no Vulkan device\n"); exit(2); }
-    phys = ds[0]; VkPhysicalDeviceProperties pp; vkGetPhysicalDeviceProperties(phys, &pp);
-    printf("[tc_gemm] %s, Vulkan %u.%u.%u, driver 0x%08x\n", pp.deviceName, VK_API_VERSION_MAJOR(pp.apiVersion), VK_API_VERSION_MINOR(pp.apiVersion), VK_API_VERSION_PATCH(pp.apiVersion), pp.driverVersion);
-    // the two tensor-core shapes the GEMM module uses must be in the device's table: 16 x 16 x 32, fp8 e4m3 x fp8 e4m3 -> f16 (the block accumulator)
-    { bool have16 = false, have32 = false; uint32_t nc = 0;
-      if (vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR && vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(phys, &nc, nullptr) == VK_SUCCESS && nc) {
-          std::vector<VkCooperativeMatrixPropertiesKHR> cs(nc); for (auto& c : cs) { c.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR; c.pNext = nullptr; }
-          vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR(phys, &nc, cs.data());
-          for (auto& c : cs) if (c.MSize == 16 && c.NSize == 16 && c.KSize == 32 && c.AType == VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT && c.BType == VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT && c.scope == VK_SCOPE_SUBGROUP_KHR) {
-              if (c.CType == VK_COMPONENT_TYPE_FLOAT16_KHR && c.ResultType == VK_COMPONENT_TYPE_FLOAT16_KHR) have16 = true;
-              if (c.CType == VK_COMPONENT_TYPE_FLOAT32_KHR && c.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR) have32 = true; }
-      }
-      printf("[tc_gemm] cooperative-matrix table: %u entries; 16x16x32 fp8-e4m3 -> f16: %s; -> f32: %s\n", nc, have16 ? "present" : "ABSENT", have32 ? "present" : "ABSENT");
-      if (!have16) { printf("[tc_gemm] this device has no 16x16x32 fp8 -> f16 cooperative-matrix shape: the module cannot run here\n"); exit(2); } }
+    std::vector<VkPhysicalDevice> ds(n); CHK(vkEnumeratePhysicalDevices(inst, &n, ds.data()), "vkEnumeratePhysicalDevices");
+    long want = -1;   // TC_DEVICE=<index>: use that device; otherwise the first one with the extensions and shapes the modules need
+    if (const char* env = getenv("TC_DEVICE")) { char* end = nullptr; want = strtol(env, &end, 10); if (end == env || *end || want < 0 || want >= (long)n) { printf("[tc_gemm] TC_DEVICE=%s is not a device index (0 .. %u)\n", env, n - 1); exit(2); } }
+    Shapes sh; uint32_t pick = ~0u;
+    for (uint32_t i = 0; i < n && pick == ~0u; i++) {
+        if (want >= 0 && (long)i != want) continue;
+        VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(ds[i], &p); Shapes s; const bool read = read_shapes(ds[i], s);
+        printf("[tc_gemm] device %u: %s: %s\n", i, p.deviceName, !read ? "could not read its extensions or cooperative-matrix table" : !s.exts ? "no VK_KHR_cooperative_matrix + VK_EXT_shader_float8" : !s.ok() ? "no 16x16x32 fp8-e4m3 -> f16 and 16x16x16 f16 -> f32 rows in its table" : "usable");
+        if (read && s.ok()) { pick = i; sh = s; }
+    }
+    if (pick == ~0u) { printf("[tc_gemm] no usable device: the module needs the 16x16x32 fp8-e4m3 -> f16 and 16x16x16 f16 -> f32 cooperative-matrix shapes (vkprobe.exe lists each device's table)\n"); exit(2); }
+    phys = ds[pick]; VkPhysicalDeviceProperties pp; vkGetPhysicalDeviceProperties(phys, &pp);
+    printf("[tc_gemm] using device %u: %s, Vulkan %u.%u.%u, driver 0x%08x\n", pick, pp.deviceName, VK_API_VERSION_MAJOR(pp.apiVersion), VK_API_VERSION_MINOR(pp.apiVersion), VK_API_VERSION_PATCH(pp.apiVersion), pp.driverVersion);
+    printf("[tc_gemm] cooperative-matrix table: %u entries; 16x16x32 fp8-e4m3 -> f16: present, -> f32: %s; 16x16x16 f16 -> f32: present, -> f16: %s\n", sh.entries, sh.fp8_f32 ? "present" : "absent", sh.f16_f16 ? "present" : "absent");
     uint32_t nq = 0; vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, nullptr); std::vector<VkQueueFamilyProperties> qf(nq); vkGetPhysicalDeviceQueueFamilyProperties(phys, &nq, qf.data());
     for (uint32_t i = 0; i < nq && fam_gfx == ~0u; i++) if ((qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && (qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) fam_gfx = i;
     for (uint32_t i = 0; i < nq && fam_gfx == ~0u; i++) if (qf[i].queueFlags & VK_QUEUE_COMPUTE_BIT) fam_gfx = i;
@@ -112,8 +163,7 @@ static void init_device() {
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pe{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR, &f8 }; pe.pipelineExecutableInfo = 1;   // the stats command only
     std::vector<const char*> exts = { "VK_KHR_cooperative_matrix", "VK_EXT_shader_float8" };
     if (want_stats) {   // the driver's statistics of the compiled pipelines (registers a thread, spills, ...): the extension and its feature must exist
-        uint32_t ne = 0; vkEnumerateDeviceExtensionProperties(phys, nullptr, &ne, nullptr); std::vector<VkExtensionProperties> ep(ne); vkEnumerateDeviceExtensionProperties(phys, nullptr, &ne, ep.data());
-        bool have = false; for (auto& x : ep) if (!strcmp(x.extensionName, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) have = true;
+        std::vector<VkExtensionProperties> ep; const bool have = device_extensions(phys, ep) && has_extension(ep, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
         VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR q{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR }; VkPhysicalDeviceFeatures2 qf2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &q }; vkGetPhysicalDeviceFeatures2(phys, &qf2);
         if (!have || !q.pipelineExecutableInfo) { printf("[stats] this driver has no VK_KHR_pipeline_executable_properties: no pipeline statistics here\n"); exit(2); }
         exts.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME); cm.pNext = &pe;
@@ -158,7 +208,8 @@ static void init_layouts() {
     vkGetDeviceQueue(dev, fam_gfx, 0, &queue); VkCommandPoolCreateInfo ci{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO }; ci.queueFamilyIndex = fam_gfx; CHK(vkCreateCommandPool(dev, &ci, nullptr, &cpool), "command pool");
 }
 static VkPipeline make_pipeline(const std::string& spv) {
-    std::vector<uint8_t> code; if (!read_file(spv, code)) { printf("[tc_gemm] cannot read %s (run: python make_modules.py)\n", spv.c_str()); exit(2); }
+    std::vector<uint8_t> code; if (!read_file(spv, code)) { printf("[tc_gemm] cannot read %s (run.cmd builds the modules)\n", spv.c_str()); exit(2); }
+    if (code.size() % 4) { printf("[tc_gemm] %s is not a SPIR-V module (size not a multiple of 4)\n", spv.c_str()); exit(2); }
     VkShaderModuleCreateInfo smci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO }; smci.codeSize = code.size(); smci.pCode = (const uint32_t*)code.data(); VkShaderModule sm; CHK(vkCreateShaderModule(dev, &smci, nullptr, &sm), spv.c_str());
     VkComputePipelineCreateInfo cpi{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO }; cpi.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO }; cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; cpi.stage.module = sm; cpi.stage.pName = "main"; cpi.layout = pl; if (want_stats) cpi.flags = VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     double t0 = now_ms(); VkPipeline p; CHK(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &cpi, nullptr, &p), (spv + " pipeline").c_str());
@@ -221,7 +272,7 @@ static void tile_of(const std::string& kind, uint32_t& BM, uint32_t& BN) {   // 
 static bool is_f16(const std::string& kind) { return kind.rfind("f16", 0) == 0; }
 static int run_check(uint32_t M, uint32_t N, uint32_t K, const std::string& bin, const std::string& kind) {
     uint32_t BM, BN; tile_of(kind, BM, BN);
-    if (M % BM || N % BN || K % 128 || !M || !N || !K) { printf("[check] M must be a multiple of %u, N of %u, K of 128\n", BM, BN); return 2; }
+    if (!sizes_ok(M, N, K, BM, BN, "check")) return 2;
     const bool f16 = is_f16(kind); const char* fmt = kind.c_str(); const size_t es = f16 ? 2 : 1;   // bytes per element of A and W
     VkPipeline p_pack = f16 ? VK_NULL_HANDLE : make_pipeline(bin + "tc_pack.spv"), p_gemm = make_pipeline(bin + "tc_gemm_" + kind + ".spv");
     const uint32_t wmem = memtype_bar != ~0u ? memtype_bar : memtype_sys;
@@ -245,7 +296,7 @@ static int run_check(uint32_t M, uint32_t N, uint32_t K, const std::string& bin,
         for (uint32_t j = 0; j < N; j++) bias[j] = exact ? (float)((int)(rng() % 5) - 2) : ((int)(rng() % 2001) - 1000) / 1000.0f;
         memset(O32.map, 0, (size_t)M * N * 4);
         PackPC pp{ M, K, K, 1.0f }; GemmPC g{ M, N, K, 1, 1.0f, 1.0f, 1, 0 };
-        std::vector<Stage> st; if (!f16) st.push_back({ p_pack, d0, &pp, sizeof pp, (M * K + 255) / 256, 1 }); st.push_back({ p_gemm, d1, &g, sizeof g, N / BN, M / BM });
+        std::vector<Stage> st; if (!f16) st.push_back({ p_pack, d0, &pp, sizeof pp, (uint32_t)(((uint64_t)M * K + 255) / 256), 1 }); st.push_back({ p_gemm, d1, &g, sizeof g, N / BN, M / BM });
         double t = run_stages(st, 10000);
         if (!f16) { const uint8_t* xq = (const uint8_t*)Xq.map; for (size_t i = 0; i < xa.size(); i++) xa[i] = e4m3_to_f32(xq[i]); }   // X as the pack wrote it
         const float* got = (const float*)O32.map;
@@ -278,14 +329,14 @@ static int run_check(uint32_t M, uint32_t N, uint32_t K, const std::string& bin,
 static uint32_t rate_reps = 20;   // rate's timed launches (the optional 4th number after M N K)
 static int run_rate(uint32_t M, uint32_t N, uint32_t K, const std::string& bin, const std::string& kind) {
     uint32_t BM, BN; tile_of(kind, BM, BN);
-    if (M % BM || N % BN || K % 128 || !M || !N || !K) { printf("[rate] M must be a multiple of %u, N of %u, K of 128\n", BM, BN); return 2; }
+    if (!sizes_ok(M, N, K, BM, BN, "rate")) return 2;
     if (memtype_dev == ~0u) { printf("[rate] no device-local memory type\n"); return 2; }
     const bool f16 = is_f16(kind); const size_t es = f16 ? 2 : 1; VkPipeline p_gemm = make_pipeline(bin + "tc_gemm_" + kind + ".spv");
     Buf A = make_buf((VkDeviceSize)M * K * es, memtype_dev), W = make_buf((VkDeviceSize)N * K * es, memtype_dev), Bias = make_buf((VkDeviceSize)N * 4, memtype_dev), O32 = make_buf((VkDeviceSize)M * N * 4, memtype_dev), dummy = make_buf(64);
     const Buf* s1[6] = { &A, &W, &Bias, &dummy, &O32, &dummy }; VkDescriptorSet d1 = make_set(s1);
     GemmPC g{ M, N, K, 1, 1.0f, 1.0f, 1, 0 };
     // 5 warm-up launches (the card's clock settles under load), then rate_reps timed ones: the best and the median are both reported, because a single
-    // 1-3 ms launch reads whatever clock the card is at that instant (fp8 read 72 to 106 TFLOP/s on 2026-12-10 as "best of 3")
+    // 1-3 ms launch reads whatever clock the card is at that instant (fp8 reads anywhere from 72 to 106 TFLOP/s as a "best of 3")
     std::vector<double> ts; for (int rep = 0; rep < 5 + (int)rate_reps; rep++) { double t = run_stages({ { p_gemm, d1, &g, sizeof g, N / BN, M / BM } }, 20000); if (rep >= 5) ts.push_back(t); }
     std::sort(ts.begin(), ts.end()); const double best = ts.front(), med = ts[ts.size() / 2], flop = 2.0 * M * N * K;
     printf("[rate] %s M=%u N=%u K=%u f32 out: best %.3f ms = %.1f TFLOP/s, median %.3f ms = %.1f TFLOP/s (%u timed launches after 5 warm-ups, host-timed submit -> fence); %u workgroups of 256 threads, a %u x %u tile each\n",
@@ -326,17 +377,34 @@ static int run_stats(const std::string& bin, const std::string& kind) {
     return 0;
 }
 
+static void usage() {
+    printf("usage: tc_gemm.exe check [kind] [M N K]\n"
+           "       tc_gemm.exe rate  [kind] [M N K [launches]]\n"
+           "       tc_gemm.exe stats [kind]\n"
+           "  kind: fp8 (default) | f16 | f16_fast | f16_plain | fp8_w128x64x128e | f16_w128x64x64e | any bin/tc_gemm_<kind>.spv\n"
+           "  M and N multiples of the kernel's tile (128 unless the kind names one), K a multiple of 128; defaults: check 256 256 1024, rate 16384 2048 2048, 20 launches\n"
+           "  TC_DEVICE=<index> picks the GPU (default: the first with the cooperative-matrix shapes the modules need)\n");
+}
+static bool parse_u32(const char* s, uint32_t& v) {
+    if (*s == '-') return false;
+    char* end = nullptr; const unsigned long long x = strtoull(s, &end, 0); if (end == s || *end || x > 0xFFFFFFFFull) return false;
+    v = (uint32_t)x; return true;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 2) { printf("usage: tc_gemm.exe check [fp8|f16|f16_fast|f16_plain] [M N K] | rate [fp8|f16|f16_fast|f16_plain] [M N K [launches]] | stats [fp8|f16|f16_fast|f16_plain]   (M, N, K multiples of 128; fp8 is the default)\n"); return 2; }
-    const std::string mode = argv[1]; const std::string bin = exe_dir() + "bin/"; want_stats = mode == "stats";
+    if (argc < 2) { usage(); return 2; }
+    const std::string mode = argv[1];
+    if (mode != "check" && mode != "rate" && mode != "stats") { printf("unknown mode %s\n", mode.c_str()); usage(); return 2; }
+    const bool rate = mode == "rate"; const std::string bin = exe_dir() + "bin/"; want_stats = mode == "stats";
     int a = 2; std::string kind = "fp8";
     if (argc > a && (std::string(argv[a]).rfind("f16", 0) == 0 || std::string(argv[a]).rfind("fp8", 0) == 0)) kind = argv[a++];   // fp8* | f16*: any bin/tc_gemm_<kind>.spv; a "_w<BM>x<BN>" in the name = its tile
-    uint32_t M = mode == "rate" ? 16384 : 256, N = mode == "rate" ? 2048 : 256, K = mode == "rate" ? 2048 : 1024;
-    if (argc > a + 2) { M = (uint32_t)strtoul(argv[a], nullptr, 0); N = (uint32_t)strtoul(argv[a + 1], nullptr, 0); K = (uint32_t)strtoul(argv[a + 2], nullptr, 0); }
-    if (argc > a + 3 && mode == "rate") rate_reps = (uint32_t)strtoul(argv[a + 3], nullptr, 0); if (!rate_reps) rate_reps = 1;
+    const int extra = argc - a;   // the arguments after the kind: none, or M N K (and for rate also the number of timed launches)
+    if (!(extra == 0 || (!want_stats && extra == 3) || (rate && extra == 4))) { printf("%s: unexpected arguments (a kind starts with fp8 or f16, then M N K%s)\n", mode.c_str(), rate ? " and the number of launches" : ""); usage(); return 2; }
+    uint32_t M = rate ? 16384 : 256, N = rate ? 2048 : 256, K = rate ? 2048 : 1024;
+    if (extra >= 3 && !(parse_u32(argv[a], M) && parse_u32(argv[a + 1], N) && parse_u32(argv[a + 2], K))) { printf("M, N and K must be unsigned integers\n"); usage(); return 2; }
+    if (extra == 4 && (!parse_u32(argv[a + 3], rate_reps) || !rate_reps)) { printf("the number of launches must be a positive integer\n"); usage(); return 2; }
     init_device(); init_layouts();
     if (mode == "check") return run_check(M, N, K, bin, kind);
     if (mode == "rate") return run_rate(M, N, K, bin, kind);
-    if (mode == "stats") return run_stats(bin, kind);
-    printf("unknown mode %s\n", mode.c_str()); return 2;
+    return run_stats(bin, kind);
 }

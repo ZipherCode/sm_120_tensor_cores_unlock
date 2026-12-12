@@ -38,9 +38,9 @@ $proc = $null; $phase = 'idle'; $t0 = Get-Date; $loadStart = $null; $loadEnd = $
 $peak = @{ util = 0.0; clk = 0.0; pwr = 0.0; temp = 0.0 }
 $hist = New-Object System.Collections.Generic.List[double]
 $histW = 60
-$width = [math]::Max(80, [Console]::WindowWidth - 1)
-Clear-Host
-[Console]::CursorVisible = $false
+$redirected = [Console]::IsOutputRedirected   # no console to redraw in place: print each sample as a block instead
+$width = if ($redirected) { 100 } else { [math]::Max(80, [Console]::WindowWidth - 1) }
+if (-not $redirected) { Clear-Host; [Console]::CursorVisible = $false }
 try {
     while ($true) {
         $tick = Get-Date
@@ -78,14 +78,14 @@ try {
         elseif ($rows.Count -eq 0) { $lines += '    (not listed this sample: the driver lists it once the device is open)' }
         else { $lines += $rows | ForEach-Object { "    $_" } }
         $lines += ''; $lines += ''
-        [Console]::SetCursorPosition(0, 0)
+        if (-not $redirected) { [Console]::SetCursorPosition(0, 0) }
         foreach ($l in $lines) { $l = [string]$l; if ($l.Length -gt $width) { $l = $l.Substring(0, $width) }; [Console]::WriteLine($l.PadRight($width)) }
 
         $left = $RefreshMs - ((Get-Date) - $tick).TotalMilliseconds
         if ($left -gt 0) { Start-Sleep -Milliseconds ([int]$left) }
     }
 } finally {
-    [Console]::CursorVisible = $true
+    if (-not $redirected) { [Console]::CursorVisible = $true }
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force; "`nproof.exe stopped." }
 }
 ''

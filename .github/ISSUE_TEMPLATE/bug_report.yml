@@ -1,0 +1,30 @@
+name: Bug report
+description: A build failure, a failed check, or a wrong result
+labels: [bug]
+body:
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: Exact card name and driver version (see `nvidia-smi`).
+      placeholder: GeForce RTX 5070 12 GB, 610.88
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Console output, and `build\cmake.log` for build failures.
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Windows version, Visual Studio version, Python version.

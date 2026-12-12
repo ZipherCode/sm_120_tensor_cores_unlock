@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""gen_tc16.py -- THE fp16 COOPERATIVE-MATRIX GEMMs for the tensor-core path (2026-12-10), written beside the fp8 one (gen_spirv.build_gemm) on the same builder.
+r"""gen_tc16.py -- the fp16 cooperative-matrix GEMMs, written beside the fp8 one (gen_spirv.build_gemm) on the same builder.
 
     out[M x N] = (A[M x K] * W[N x K]^T) * os + bias[N]      f32 out; A and W are f16, row-major; M, N, K multiples of 128
 
@@ -51,7 +51,7 @@ class H:
         self.K8 = e.shr(self.K, e.cu(3))                                                                  # the row stride of A and of W in uvec4
         zero = e.cmat0(self.ACC, e.cf(0.0))
         self.acc = {(im, jn): e.var(self.ACC, zero) for im in range(2) for jn in range(4)}
-        for v in self.acc.values(): e.set(v, zero)                                                        # explicit (the rule learned on the fp8 kernel: never rely on a Function-variable initializer)
+        for v in self.acc.values(): e.set(v, zero)                                                        # explicit (do not rely on a Function-variable initializer)
         self.srow = [e.add(e.add(self.row0, e.mul(self.wm, e.cu(32))), e.cu(im * 16)) for im in range(2)]   # this subgroup's tile rows
         self.scol = [e.add(e.add(self.col0, e.mul(self.wn, e.cu(64))), e.cu(jn * 16)) for jn in range(4)]   # and columns
     def epilogue(self, e):
@@ -117,7 +117,7 @@ def build_gemm_f16():
 def build_gemm_f16_fast():
     """the staged loop with f16 BLOCK ACCUMULATORS (the fp8 kernel's form): the 4 k-steps of a slab (64 of K) accumulate in f16 (the table row
     16x16x16 f16 f16 f16 f16), and the slab's sum is converted and added into the f32 accumulators once per slab.  The block is one slab:
-    a two-slab block (128 of K, the fp8 kernel's) was measured slower (47.2 vs 57.7 TFLOP/s, 2026-12-10: the conditional zero and fold cost
+    a two-slab block (128 of K, the fp8 kernel's) was measured slower (47.2 vs 57.7 TFLOP/s: the conditional zero and fold cost
     more than the fold they save) and less exact (0.055 % vs 0.040 % of max |ref|)."""
     e = E((256, 1, 1), CAPS, EXTS); h = H(e)
     A16 = e.coopmat(e.f16, 16, 16, 2)                                                    # the f16 accumulator type
@@ -148,9 +148,3 @@ def build_gemm_f16_plain():
             for im in range(2): e.set(h.acc[(im, jn)], e.cm_muladd(h.ACC, ma[im], mb, e.get(h.ACC, h.acc[(im, jn)])))
     e.loop(lambda: e.ult(e.get(e.u32, k0), K), body, lambda: e.set(k0, e.add(e.get(e.u32, k0), e.cu(16))))
     h.epilogue(e); e.finish(); return e.m
-
-if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "bin")
-    os.makedirs(out, exist_ok=True)
-    for name, fn in (("tc_gemm_f16", build_gemm_f16), ("tc_gemm_f16_fast", build_gemm_f16_fast), ("tc_gemm_f16_plain", build_gemm_f16_plain)):
-        p = os.path.join(out, name + ".spv"); n = fn().write(p); print("%s: %d words -> %s" % (name, n, p))

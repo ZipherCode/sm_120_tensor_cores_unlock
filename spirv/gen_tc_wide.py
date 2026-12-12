@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-r"""gen_tc_wide.py -- THE WIDE-TILE GEMMs (2026-12-10 night): the staged slab loop of the fp8 kernel (gen_spirv.emit_gemm_tile) and of the fast
+r"""gen_tc_wide.py -- the wide-tile GEMMs: the staged slab loop of the fp8 kernel (gen_spirv.build_gemm) and of the fast
 fp16 one (gen_tc16.build_gemm_f16_fast) with a bigger output tile per workgroup, for fp8 and for f16, parametrized so every tile can be measured
 on the card and the best one shipped.
 
 WHY: at a 128 x 128 tile both staged kernels moved their operands from L2 into shared memory at the same ~1.1 TB/s in the streaming part
-(the README, "Where the rate goes").  A BM x BN tile loads (BM + BN) / (BM * BN) bytes per multiply-add:
+(see the README, "Where the rate goes").  A BM x BN tile loads (BM + BN) / (BM * BN) bytes per multiply-add:
 128 x 128 = 1/64, 256 x 128 = 1/85 (a quarter less traffic), 256 x 256 = 1/128 (half).  The 48 KB shared-memory limit bounds the slab:
 (BM + BN) padded rows of (BK * es / 16 + 1) uvec4 must fit, so a 256 x 128 tile holds 64 of K in fp8 and 32 in f16 (two k-steps a slab).
 
@@ -154,8 +154,3 @@ def build_gemm(fmt, BM, BN, BK, WM, WN, dbuf=False, epi="store"):
     e.finish(); return e.m
 
 def name_of(fmt, BM, BN, BK, dbuf=False, epi="store"): return "tc_gemm_%s_w%dx%dx%d%s%s" % (fmt, BM, BN, BK, "d" if dbuf else "", "e" if epi == "staged" else "")
-
-if __name__ == "__main__":
-    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "build", "bin"); os.makedirs(out, exist_ok=True)
-    for (fmt, BM, BN, BK, WM, WN) in (("fp8", 256, 128, 64, 4, 2), ("f16", 256, 128, 32, 4, 2)):
-        p = os.path.join(out, name_of(fmt, BM, BN, BK) + ".spv"); n = build_gemm(fmt, BM, BN, BK, WM, WN).write(p); print("%s: %d words -> %s" % (name_of(fmt, BM, BN, BK), n, p))

@@ -1,14 +1,9 @@
-# Build outputs. build.cmd, make_modules.py and the demo / physics_exercise scripts write everything under build\
-# (executables, SPIR-V modules, disassembly, logs, Python bytecode). Delete build\ for a clean build.
 build/
-
-# Python bytecode, in case a module is imported outside the scripts above.
 __pycache__/
 *.pyc
-
-# 5060-16gb\ is kept exactly as committed, so its scripts still write next to their sources.
-5060-16gb/bin/
-5060-16gb/dis/
-5060-16gb/*.exe
-5060-16gb/*.obj
-5060-16gb/spirv/__pycache__/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.spv
+*.bmp

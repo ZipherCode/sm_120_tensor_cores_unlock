@@ -1,0 +1,28 @@
+name: build
+
+# GitHub-hosted runners have no NVIDIA GPU, so this only checks that both
+# variants configure, emit their SPIR-V modules and compile. Kernel checks
+# and rates need real hardware: run `run.cmd` locally.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [5060-16gb, 5070-12gb]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build ${{ matrix.variant }}
+        shell: cmd
+        env:
+          GPU_VARIANT: ${{ matrix.variant }}
+        run: run.cmd build

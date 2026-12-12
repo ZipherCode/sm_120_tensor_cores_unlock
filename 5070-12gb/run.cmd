@@ -14,9 +14,9 @@ if not exist "%B%\tc_gemm.exe" echo build\5070-12gb\tc_gemm.exe is missing: run 
 "%B%\tc_gemm.exe" check f16_w128x64x64e %* || exit /b 1
 "%B%\tc_gemm.exe" check f16_fast %* || exit /b 1
 "%B%\tc_gemm.exe" check f16 %* || exit /b 1
-"%B%\tc_gemm.exe" rate fp8
-"%B%\tc_gemm.exe" rate fp8_w128x64x128e
-"%B%\tc_gemm.exe" rate f16_w128x64x64e
-"%B%\tc_gemm.exe" rate f16_fast
-"%B%\tc_gemm.exe" rate f16
+"%B%\tc_gemm.exe" rate fp8 || exit /b 1
+"%B%\tc_gemm.exe" rate fp8_w128x64x128e || exit /b 1
+"%B%\tc_gemm.exe" rate f16_w128x64x64e || exit /b 1
+"%B%\tc_gemm.exe" rate f16_fast || exit /b 1
+"%B%\tc_gemm.exe" rate f16 || exit /b 1
 endlocal

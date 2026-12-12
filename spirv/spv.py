@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""
-spv.py -- our own SPIR-V tool: a disassembler and a module builder, both driven by the published SPIR-V grammar
-(third_party\SPIRV-Headers\include\spirv\unified1\spirv.core.grammar.json, Khronos, documentation-class).  No opcode
+spv.py -- a SPIR-V disassembler and module builder, both driven by the published SPIR-V grammar
+(third_party\SPIRV-Headers\include\spirv\unified1\spirv.core.grammar.json, Khronos).  No opcode
 or enumerant is typed in by hand: names, opcodes, operand kinds and enum values all come from the grammar.
 
     python spv.py dis <file.spv>            disassemble to text (our reading of any module, e.g. glslang's output)
@@ -10,8 +10,7 @@ or enumerant is typed in by hand: names, opcodes, operand kinds and enum values 
 Builder use (see gen_spirv.py):
     m = Module()
     t_u32 = m.type("OpTypeInt", 32, 0)
-    ...
-    m.emit_fn(...)
+    ...                                     (types, constants, instructions; see class E in gen_spirv.py)
     m.write("out.spv")
 """
 import os, sys, json, re, struct
