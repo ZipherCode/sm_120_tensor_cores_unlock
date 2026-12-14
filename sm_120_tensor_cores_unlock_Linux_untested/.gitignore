@@ -1,0 +1,9 @@
+build/
+__pycache__/
+*.pyc
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.spv
+*.bmp

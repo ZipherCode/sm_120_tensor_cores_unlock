@@ -1,0 +1,83 @@
+name: build
+
+# Hosted runners can build both profiles and probe software Vulkan.
+# Kernel correctness checks and rates need an NVIDIA GPU.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [5060-16gb, 5070-12gb]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build ${{ matrix.variant }}
+        shell: cmd
+        env:
+          GPU_VARIANT: ${{ matrix.variant }}
+        run: run.cmd build
+
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [5060-16gb, 5070-12gb]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install a software Vulkan driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
+      - name: Test the launcher and probe
+        run: |
+          bash -n run.sh
+          bash run.sh --help
+          bash run.sh probe | tee build-probe.log
+          grep -q '== device 0:' build-probe.log
+          if TC_DEVICE=invalid bash run.sh probe >invalid.log 2>&1; then exit 1; fi
+          grep -q 'is not a device index' invalid.log
+      - name: Build and test without an NVIDIA GPU
+        env:
+          GPU_VARIANT: ${{ matrix.variant }}
+        run: |
+          if [[ $GPU_VARIANT == 5070-12gb ]]; then
+            cmake -S . -B build/cmake-linux -DGPU_VARIANT="$GPU_VARIANT" -DTC_ENABLE_SDL2=OFF
+          fi
+          (cd /tmp && bash "$GITHUB_WORKSPACE/run.sh" build)
+          out="build/$GPU_VARIANT"
+          test "$(cat build/cmake-linux/variant.txt)" = "$GPU_VARIANT"
+          test -x "$out/tc_gemm"
+          test -s "$out/bin/tc_pack.spv"
+          grep -q OpCooperativeMatrixMulAddKHR "$out/dis/tc_gemm_fp8_w128x64x128e.txt"
+          if "$out/tc_gemm" check >check.log 2>&1; then exit 1; fi
+          grep -q 'no usable device' check.log
+          if [[ $GPU_VARIANT == 5070-12gb ]]; then
+            test -x "$out/demo/proof"
+            test -s "$out/bin/tc_peak_fp8_f16.spv"
+            test -s "$out/physics_exercise/bin/ph_sgemm_f32.spv"
+            if "$out/physics_exercise/physics" >window.log 2>&1; then exit 1; fi
+            grep -q 'install SDL2' window.log
+          fi
+          # Removing a forced profile must restore detection, even in a reused cache.
+          if GPU_VARIANT= bash run.sh build >detect.log 2>&1; then exit 1; fi
+          grep -q 'no supported GPU found' detect.log
+      - name: Build the optional Linux window
+        if: matrix.variant == '5070-12gb'
+        run: |
+          sudo apt-get install -y libsdl2-dev
+          cmake -S . -B build/cmake-linux -DGPU_VARIANT=5070-12gb -DTC_ENABLE_SDL2=ON | tee desktop.log
+          grep -q 'Physics: SDL2 window' desktop.log
+          cmake --build build/cmake-linux --target physics
